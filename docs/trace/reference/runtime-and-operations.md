@@ -720,3 +720,9 @@ zcode.build.commit_id            精确构建身份
 Version。新增可选字段或兼容 Alias 通常不要求升级，但必须更新字段字典、Golden Test 和大盘。
 
 历史设计和迁移方案只用于追溯，不能作为新报表或实现依据。
+
+### 妙手 Langfuse 受控正文例外
+
+仅在 [CLI 诊断约定](../../../apps/zcode-cli/docs/design/v2/debug-observability.md#妙手-langfuse-诊断独立于本地-debug-app)
+的目标与开关条件同时成立时，§6.1、§6.4 对提示词、消息、工具参数及结果的限制放宽至
+脱敏后的 observation 输入输出。其余导出保持原隐私边界，禁止直接导出整个运行对象或 HTTP 请求。

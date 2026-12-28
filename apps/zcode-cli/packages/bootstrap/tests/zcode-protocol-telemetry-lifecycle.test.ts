@@ -129,6 +129,11 @@ vi.mock("@zcode/telemetry", async (importOriginal) => ({
   shutdownPreparedModelTelemetry: telemetryMocks.shutdownPreparedModelTelemetry,
 }));
 
+import {
+  readZCodeAgentTelemetryEnv,
+  shouldSanitizeZCodeRuntimeEnvKey,
+  shouldCaptureZCodeToolEnvPassthroughKey,
+} from "@zcode/shared";
 import { runZCodeProtocolAgent } from "../src/zcode-protocol-entrypoint.js";
 
 describe("ZCode Protocol telemetry lifecycle", () => {
@@ -319,3 +324,12 @@ async function createProtocolProviderEnv(root: string): Promise<Record<string, s
   ]);
   return createNodeProviderRuntimePathEnv({ zcodeBuiltinFilePath, personalFilePath });
 }
+
+it("仅通过 CLI 私有遥测环境传递 Langfuse 正文开关", () => {
+  const key = "ZCODE_LANGFUSE_CAPTURE_IO";
+  for (const value of ["0", "1"]) {
+    expect(readZCodeAgentTelemetryEnv({ [key]: value })).toEqual({ [key]: value });
+  }
+  expect(shouldSanitizeZCodeRuntimeEnvKey(key)).toBe(true);
+  expect(shouldCaptureZCodeToolEnvPassthroughKey(key)).toBe(false);
+});

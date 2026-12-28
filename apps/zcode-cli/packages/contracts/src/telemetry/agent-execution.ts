@@ -93,6 +93,8 @@ export interface AgentTelemetryCausation {
 }
 
 export interface AgentTelemetryScope {
+  /** 仅采样且受控的 Langfuse 链路提供该方法。不得广播给会话事件或日志。 */
+  setObservation?(direction: "input" | "output", value: unknown): void;
   captureCausation(): AgentTelemetryCausation | undefined;
   run<T>(execute: () => T): T;
 }

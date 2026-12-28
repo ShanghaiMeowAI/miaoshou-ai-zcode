@@ -24,6 +24,7 @@ import {
   type TelemetryIdentitySnapshot,
   type TelemetryResourceContext,
 } from "@zcode/contracts/telemetry";
+import { langfuseObservationProcessor } from "./agent-trace-support.js";
 import { AgentExecutionTelemetryRuntime } from "./agent-trace-runtime.js";
 import { OtelAgentTelemetryMetrics } from "./agent-metrics.js";
 import { ModelApiTelemetryStatusSink } from "./model-api-recorder.js";
@@ -33,6 +34,7 @@ export const AGENT_TRACE_SAMPLE_RATIO = 0.1;
 
 export interface CreateOwnedAgentTelemetryRuntimeOptions {
   endpoint: string;
+  captureIO?: boolean;
   headers?: Record<string, string>;
   identity?: TelemetryIdentitySnapshot;
   maxBatchSize?: number;
@@ -62,7 +64,7 @@ export function createOwnedAgentTelemetryRuntime(
   });
   const processor = new BatchSpanProcessor(exporter, {
     exportTimeoutMillis: timeoutMs,
-    maxExportBatchSize: options.maxBatchSize ?? 100,
+    maxExportBatchSize: options.maxBatchSize ?? (options.captureIO ? 4 : 100),
     maxQueueSize: options.maxQueueSize ?? 2_000,
     scheduledDelayMillis: 5_000,
   });
@@ -72,7 +74,7 @@ export function createOwnedAgentTelemetryRuntime(
     forceFlushTimeoutMillis: timeoutMs,
     resource: traceResource,
     sampler: createAgentTraceSampler(options.traceSampleRatio),
-    spanProcessors: [processor],
+    spanProcessors: options.captureIO ? [langfuseObservationProcessor, processor] : [processor],
   });
   const metricExporter = new OTLPMetricExporter({
     compression: CompressionAlgorithm.GZIP,

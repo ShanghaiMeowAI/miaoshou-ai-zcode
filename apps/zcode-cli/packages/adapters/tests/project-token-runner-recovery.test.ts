@@ -27,7 +27,18 @@ function fixture({
 } = {}) {
   let attempts = 0;
   const seen: string[] = [];
+  const observed: Array<{ input: unknown; parts: unknown[] }> = [];
   const adapter = new TestAiSdkModelAdapter({
+    statusSink: {
+      publish() {},
+      observeModelIO(_logicalId, _requestId, input) {
+        const parts: unknown[] = [];
+        observed.push({ input, parts });
+        return (part) => {
+          parts.push(part);
+        };
+      },
+    },
     registry: new TestProviderConfigFixture({
       providers: {
         idle: { kind: "anthropic", accountMode: "off-peak", baseURL: "https://model.test" },
@@ -109,7 +120,7 @@ function fixture({
       if (!stream) return model.generateText(request as never);
       for await (const event of model.streamText(request as never)) events.push(event);
     });
-  return { run, refresh, seen, events, attempts: () => attempts };
+  return { run, refresh, seen, events, observed, attempts: () => attempts };
 }
 
 describe("真实 runner 的 PAT 401 恢复", () => {
@@ -117,6 +128,10 @@ describe("真实 runner 的 PAT 401 恢复", () => {
     const f = fixture();
     await f.run(stream);
     expect(f.seen).toEqual(["pat-1", "pat-2"]);
+    expect(f.observed).toHaveLength(2);
+    expect(JSON.stringify(f.observed)).not.toMatch(/pat-1|pat-2|Authorization|jwt/u);
+    expect(JSON.stringify(f.observed[1]?.input)).toContain("hello");
+    expect(f.observed[1]?.parts).toContainEqual(expect.objectContaining({ text: "ok" }));
     expect(f.refresh.mock.calls[1]?.[0]).toMatchObject({
       expectedAccountScope: scope,
       rejectedProjectTokenFingerprint: await projectAccessTokenFingerprint("pat-1"),

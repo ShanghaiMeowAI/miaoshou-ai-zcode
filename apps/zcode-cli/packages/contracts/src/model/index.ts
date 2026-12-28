@@ -299,7 +299,21 @@ export type ModelNetworkStatusEvent =
   | ModelStreamStalledStatusEvent
   | ModelTelemetryMilestoneStatusEvent;
 
+export interface ModelObservationInput {
+  messages?: unknown;
+  tools?: unknown;
+  toolChoice?: unknown;
+}
+
+export type ModelOutputObserver = (part: ModelStreamEvent | ModelTextResult) => void;
+
 export interface ModelStatusSink {
+  /** 仅进程级观测使用。不要把正文合并到 ModelNetworkStatusEvent。 */
+  observeModelIO?(
+    logicalCallId: string,
+    requestId: string,
+    input: ModelObservationInput,
+  ): ModelOutputObserver | undefined;
   publish(event: ModelNetworkStatusEvent): void | Promise<void>;
   /**
    * Transport 捕获失败时可把原始异常直接交给进程级观测 Sink。产品 SessionEvent/日志仍只消费

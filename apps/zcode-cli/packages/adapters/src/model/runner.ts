@@ -137,6 +137,7 @@ export class AiSdkModelAdapter {
       return;
     }
     this.statusSink = {
+      observeModelIO: sink.observeModelIO?.bind(sink) ?? current.observeModelIO?.bind(current),
       async publish(event) {
         // 多个 sink 必须独立执行：任一 sink 失败不得连带影响其他 sink，
         // 也不能阻塞原有调用链。

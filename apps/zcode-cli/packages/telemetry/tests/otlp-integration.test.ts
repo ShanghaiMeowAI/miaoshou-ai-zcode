@@ -12,7 +12,7 @@ afterEach(async () => {
 });
 
 describe("ARMS-compatible OTLP/HTTP V4", () => {
-  it("gzip 批量上报真实 Trace，并携带三条独立版本轴和写入 Header", async () => {
+  it.each([true, false])("gzip 上报，校验版本、Header 和正文隔离 %s", async (captureIO) => {
     const requests: Array<{
       body: Buffer;
       headers: Record<string, string | string[] | undefined>;
@@ -41,6 +41,8 @@ describe("ARMS-compatible OTLP/HTTP V4", () => {
       metricEndpoint: `http://127.0.0.1:${address.port}/v1/metrics`,
       // 集成测试需要稳定拿到完整 Trace；生产默认采样率由独立配置测试覆盖。
       traceSampleRatio: 1,
+      captureIO,
+      maxBatchSize: 100,
       resource: {
         buildCommitId: "abcdef1234567",
         cliVersion: "0.16.1",
@@ -68,6 +70,8 @@ describe("ARMS-compatible OTLP/HTTP V4", () => {
       },
       turnNumber: 1,
     });
+    const body = "妙手回测".repeat(16000);
+    turn.setObservation?.("input", { role: "user", content: "测试用户" });
     await turn.run(async () => {
       const step = owner.agentExecution.startStep({ stepId: "step-1", stepIndex: 0 });
       await step.run(async () => {
@@ -108,6 +112,11 @@ describe("ARMS-compatible OTLP/HTTP V4", () => {
             transport: "sse",
           });
           await attempt.run(async () => {
+            attempt.setObservation?.("input", {
+              messages: [{ role: "user", content: body }],
+              apiKey: "never-export",
+            });
+            attempt.setObservation?.("output", { role: "assistant", content: "已完成" });
             attempt.markFirstContent();
             attempt.setInputTokens(12);
             attempt.setOutputTokens(4);
@@ -115,8 +124,20 @@ describe("ARMS-compatible OTLP/HTTP V4", () => {
           });
           call.finishCompleted();
         });
+        const tool = owner.agentExecution.startTool({
+          registeredToolName: "backtest_run",
+          toolCallId: "call-1",
+        });
+        tool.setObservation?.("input", { days: 30, nested: { access_token: "never-export" } });
+        tool.setObservation?.("output", {
+          returns: [0, 1],
+          success: false,
+          note: "Bearer never-export",
+        });
+        tool.finishCompleted();
         step.finishCompleted("model_completed");
       });
+      turn.setObservation?.("output", { role: "assistant", content: "测试回答" });
       turn.finishCompleted("assistant_message");
     });
     await owner.flush({ timeoutMs: 3_000 });
@@ -148,6 +169,39 @@ describe("ARMS-compatible OTLP/HTTP V4", () => {
       "zcode.telemetry.schema_owner": "cli",
       "zcode.telemetry.schema_version": 6,
     });
+    const spans = decoded.resourceSpans
+      .flatMap((item) => item.scopeSpans)
+      .flatMap((item) => item.spans);
+    const io = (name: string, direction: string) =>
+      spans
+        .find((item) => item.name === name)
+        ?.attributes.find((attr) => attr.key === "langfuse.observation." + direction)?.value
+        ?.stringValue;
+    expect(JSON.stringify(spans)).not.toContain("never-export");
+    if (captureIO) {
+      expect(JSON.parse(io("model_attempt", "input")!)).toEqual({
+        messages: [{ role: "user", content: body }],
+        apiKey: "[REDACTED]",
+      });
+      expect(JSON.parse(io("model_attempt", "output")!).content).toEqual("已完成");
+      for (const parent of ["model_call", "agent_step"]) {
+        expect(io(parent, "input")).toEqual(io("model_attempt", "input"));
+        expect(io(parent, "output")).toEqual(io("model_attempt", "output"));
+      }
+      expect(JSON.parse(io("tool_execution", "input")!)).toEqual({
+        days: 30,
+        nested: { access_token: "[REDACTED]" },
+      });
+      expect(JSON.parse(io("tool_execution", "output")!)).toEqual({
+        returns: [0, 1],
+        success: false,
+        note: "[REDACTED]",
+      });
+      expect(JSON.parse(io("agent_turn", "input")!).content).toBe("测试用户");
+      expect(JSON.parse(io("agent_turn", "output")!).content).toBe("测试回答");
+    } else {
+      expect(JSON.stringify(spans)).not.toContain("langfuse.observation.");
+    }
     const spanNames = decoded.resourceSpans
       .flatMap((item) => item.scopeSpans)
       .flatMap((item) => item.spans)
@@ -160,6 +214,9 @@ describe("ARMS-compatible OTLP/HTTP V4", () => {
       opentelemetry.proto.collector.metrics.v1.ExportMetricsServiceRequest.decode(
         gunzipSync(metricRequest!.body),
       );
+    expect(JSON.stringify(decodedMetrics)).not.toMatch(
+      /测试用户|测试回答|妙手回测|langfuse\.observation|never-export/u,
+    );
     const metricResource = decodedMetrics.resourceMetrics[0]?.resource?.attributes ?? [];
     const metricResourceAttributes = Object.fromEntries(
       metricResource.map((attribute) => [

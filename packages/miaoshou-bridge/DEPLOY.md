@@ -175,3 +175,12 @@ curl -s -X DELETE http://127.0.0.1:8001/routes/miaoshou-ai-zcode-canary
 2. 带 `x-ai-zcode: 1` 头在前端发一条消息 → 能收到流式回复；
 3. 刷新页面 → 会话出现在列表（回写链路生效）；
 4. `pm2 logs miaoshou-ai-zcode --lines 50` 无回写失败错误。
+
+### Langfuse 输入输出
+
+妙手 PM2 对 https://jp.cloud.langfuse.com/api/public/otel/v1/traces 默认开启正文。
+如需关闭，在 .env.production 设 ZCODE_LANGFUSE_CAPTURE_IO=0 并重载。只有 1 开启，
+不会因设置全量采样而开启。普通 CLI 默认关闭。仅对新调用生效，既有记录不回填。
+正文包括系统消息、历史对话、策略参数、工具结果和最终回复。凭据过滤不能替代项目访问控制、
+用户告知与保留期管理。核对项目权限后再部署。验收时检查 agent_turn、model_attempt、
+agent_step、model_call 及工具节点的 Input/Output，并以工具 ID 比对参数与结果。

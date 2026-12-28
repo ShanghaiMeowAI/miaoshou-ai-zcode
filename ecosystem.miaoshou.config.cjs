@@ -21,6 +21,8 @@ module.exports = {
       env: {
         PORT: "3030",
         NODE_ENV: "production",
+        // CLI 另行校验目标端点。普通 CLI 和其他 OTel 后端不默认开启正文。
+        ZCODE_LANGFUSE_CAPTURE_IO: process.env.ZCODE_LANGFUSE_CAPTURE_IO ?? "1",
       },
     },
   ],

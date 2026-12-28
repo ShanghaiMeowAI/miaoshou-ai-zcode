@@ -16,7 +16,19 @@ import type {
   AgentTelemetryExecutionContext,
   AgentTelemetryScope,
 } from "@zcode/contracts/telemetry";
+import type { SpanProcessor } from "@opentelemetry/sdk-trace-base";
 import { claimSanitizedTelemetryError } from "./error-sanitizer.js";
+
+// 只给启用正文的 Provider 注册，不保存业务对象。父节点仅允许最近一次请求写回。
+const observationSpans = new WeakMap<Span, { latestAttempt?: string }>();
+export const langfuseObservationProcessor: SpanProcessor = {
+  onStart(span) {
+    observationSpans.set(span, {});
+  },
+  onEnd() {},
+  async forceFlush() {},
+  async shutdown() {},
+};
 
 const ACTIVE_WRITER_CONTEXT_KEY = createContextKey("@zcode/telemetry/active-writer-v4");
 const SAFE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
@@ -53,6 +65,7 @@ export interface WriterTerminalObservation {
 }
 
 export abstract class BaseSpanWriter implements AgentTelemetryScope {
+  readonly setObservation?: AgentTelemetryScope["setObservation"];
   private ended = false;
   private readonly startedAtMs = monotonicNowMs();
   readonly state: ActiveWriterContext;
@@ -69,6 +82,30 @@ export abstract class BaseSpanWriter implements AgentTelemetryScope {
       observation: WriterTerminalObservation,
     ) => void,
   ) {
+    if (observationSpans.has(span) && span.isRecording()) {
+      this.setObservation = (direction, value) => {
+        if (this.ended) return;
+        // 常规属性限制为 1024 字符，截短后 JSON 将无法解析。
+        this.safe(() => {
+          const key = "langfuse.observation." + direction;
+          const json = serializeObservation(value);
+          span.setAttribute(key, json);
+          if (metadata.spanName !== "model_attempt") return;
+          // 只投影到同一调用的直接父级，不能沿上下文向上越过 tool 或 turn。
+          const attemptId = span.spanContext().spanId;
+          let parent = metadata.parent;
+          for (const name of ["model_call", "agent_step"]) {
+            if (!parent || parent.spanName !== name || !parent.span.isRecording()) break;
+            const target = observationSpans.get(parent.span);
+            if (!target) break;
+            if (direction === "input") target.latestAttempt = attemptId;
+            if (target.latestAttempt !== attemptId) break;
+            parent.span.setAttribute(key, json);
+            parent = parent.parent;
+          }
+        });
+      };
+    }
     this.state = {
       ...metadata,
       activeContext: parentContext,
@@ -420,4 +457,54 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
 
 function monotonicNowMs(): number {
   return Number(process.hrtime.bigint()) / 1_000_000;
+}
+
+// 只接收消息、工具定义/参数/结果。不得传入请求对象、认证配置或 HTTP 头。
+const REDACTED = "[REDACTED]";
+const SECRET_KEY =
+  /^(?:(?:.*[_-])?(?:access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|token|secret|api[_-]?key|password|passwd|authorization|cookie|private[_-]?key|signature)|proxy-authorization|set-cookie|clientSecret|credentials|headers|requestHeaders|responseHeaders|providerMetadata|providerOptions|dataUrl|stack)$/iu;
+
+function cleanText(text: string): string {
+  return text
+    .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/gu, REDACTED)
+    .replace(/(?:Bearer|Basic)\s+[A-Za-z0-9+/_=.-]+/giu, REDACTED)
+    .replace(/\b(?:sk-|pk-lf-|ghp_|github_pat_)[\w-]{8,}/gu, REDACTED)
+    .replace(/(https?:\/\/)[^/\s@]+@/giu, "$1[REDACTED]@")
+    .replace(
+      /((?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|passwd|authorization|cookie|signature)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&}]+)/giu,
+      "$1[REDACTED]",
+    )
+    .replace(/data:[\w.+/-]+;base64,[\w+/=]+/giu, "[binary]");
+}
+
+function serializeObservation(value: unknown): string {
+  const ancestors: object[] = [];
+  try {
+    return (
+      JSON.stringify(value, function (this: Record<string, unknown>, key, item: unknown) {
+        if (SECRET_KEY.test(key)) return REDACTED;
+        if (
+          (key === "data" || key === "image") &&
+          ["file", "image", "video"].includes(String(this.type))
+        )
+          return "[binary]";
+        if (typeof item === "string") return cleanText(item);
+        if (typeof item === "bigint") return item.toString();
+        if (item && typeof item === "object") {
+          if (
+            ArrayBuffer.isView(item) ||
+            item instanceof ArrayBuffer ||
+            ("type" in item && item.type === "Buffer")
+          )
+            return "[binary]";
+          while (ancestors.length && ancestors.at(-1) !== this) ancestors.pop();
+          if (ancestors.includes(item)) return "[circular]";
+          ancestors.push(item);
+        }
+        return item;
+      }) ?? "null"
+    );
+  } catch {
+    return JSON.stringify({ status: "serialization_failed" });
+  }
 }

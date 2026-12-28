@@ -114,6 +114,7 @@ function anthropicFrames(kind: "tool" | "text" | "reasoning", firstMs = 300): Sc
 
 function harness(kind: "anthropic" | "openai-compatible" = "anthropic") {
   const status: ModelNetworkStatusEvent[] = [];
+  const observed: unknown[] = [];
   const visible: Array<{ at: number; event: ModelStreamEvent }> = [];
   const adapter = new TestAiSdkModelAdapter({
     env: { ZCODE_RUNTIME_ENV: "test" },
@@ -125,6 +126,12 @@ function harness(kind: "anthropic" | "openai-compatible" = "anthropic") {
     }),
     retry: { maxAttempts: 2, baseDelayMs: 0, maxDelayMs: 0, jitter: false },
     statusSink: {
+      observeModelIO(_callId, _requestId, input) {
+        observed.push(input);
+        return (part) => {
+          observed.push(part);
+        };
+      },
       publish: (event) => {
         status.push(event);
       },
@@ -133,6 +140,7 @@ function harness(kind: "anthropic" | "openai-compatible" = "anthropic") {
   const model = adapter.createModel({ providerId: "test", modelId: "model" });
   return {
     status,
+    observed,
     visible,
     async run() {
       const stream = runWithModelInvocationContext({ metadata: { querySource: "main_turn" } }, () =>
@@ -182,6 +190,20 @@ describe("provider receive timing before stream buffers", () => {
       await vi.advanceTimersByTimeAsync(END_MS + 100);
       await done;
       const completed = run.completed();
+      const input = JSON.stringify(run.observed[0]);
+      expect(input).toContain("read");
+      expect(input).toContain("Read");
+      expect(input).toContain("path");
+      expect(input).not.toMatch(/fixture-key|headers|authorization/iu);
+      expect(JSON.stringify(run.status)).not.toContain("example.txt");
+      if (kind === "tool") {
+        expect(run.observed).toContainEqual(
+          expect.objectContaining({
+            type: "tool_call",
+            toolCall: expect.objectContaining({ name: "Read", input: { path: "example.txt" } }),
+          }),
+        );
+      }
       expect(completed.timeToFirstContentMs).toBe(300);
       expect(run.status.find((event) => event.type === "model_first_content")).toMatchObject({
         elapsedMs: 300,

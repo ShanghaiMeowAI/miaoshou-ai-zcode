@@ -249,6 +249,7 @@ export async function executeTurnCommand(
     turnNumber: this.turnNumber,
   });
 
+  turnTelemetry.setObservation?.("input", { role: "user", content: displayInput });
   const execute = () =>
     runWithContextAsync(turnTraceContext, async () => {
       const executionStartedAt = performance.timeOrigin + performance.now();
@@ -1110,6 +1111,7 @@ export async function executeTurnCommand(
       }
     }).then(
       (result) => {
+        turnTelemetry.setObservation?.("output", { role: "assistant", content: result.response });
         turnTelemetry.finishCompleted("assistant_message");
         return result;
       },
@@ -1126,8 +1128,10 @@ export async function executeTurnCommand(
           });
         }
         if (isTurnCancellationError(error, turnAbortSignal)) {
+          turnTelemetry.setObservation?.("output", { status: "cancelled" });
           turnTelemetry.finishCancelled("abort_signal");
         } else {
+          turnTelemetry.setObservation?.("output", { status: "failed" });
           turnTelemetry.finishFailed("unhandled", "unknown", error);
         }
         throw error;

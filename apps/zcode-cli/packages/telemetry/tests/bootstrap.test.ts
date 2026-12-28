@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentTelemetryRuntimeOwner } from "@zcode/contracts/telemetry";
 import {
   createModelTelemetry,
+  shouldCaptureLangfuseIO,
   parseOtlpHeaders,
   prepareModelTelemetryEnv,
   resolveOtlpMetricEndpoint,
@@ -117,4 +118,29 @@ describe("Telemetry V4 bootstrap", () => {
     };
     expect(state.deviceMid).toBe(first.ZCODE_TELEMETRY_DEVICE_MID);
   });
+});
+
+it("正文仅允许显式开启的日本区 Langfuse traces 目标", () => {
+  const endpoint = "https://jp.cloud.langfuse.com/api/public/otel";
+  const env = { ZCODE_LANGFUSE_CAPTURE_IO: "1", OTEL_EXPORTER_OTLP_ENDPOINT: endpoint };
+  expect(shouldCaptureLangfuseIO(env)).toBe(true);
+  expect(shouldCaptureLangfuseIO({ OTEL_EXPORTER_OTLP_ENDPOINT: endpoint })).toBe(false);
+  expect(shouldCaptureLangfuseIO({ ...env, ZCODE_LANGFUSE_CAPTURE_IO: "0" })).toBe(false);
+  expect(shouldCaptureLangfuseIO({ ...env, ZCODE_LANGFUSE_CAPTURE_IO: "typo" })).toBe(false);
+  expect(
+    shouldCaptureLangfuseIO({
+      ...env,
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: endpoint + "/v1/traces/",
+    }),
+  ).toBe(true);
+  for (const url of [
+    "http://jp.cloud.langfuse.com/api/public/otel/v1/traces",
+    "https://jp.cloud.langfuse.com.example.org/api/public/otel/v1/traces",
+    endpoint + "/v1/metrics",
+    "invalid",
+  ]) {
+    expect(shouldCaptureLangfuseIO({ ...env, OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: url })).toBe(
+      false,
+    );
+  }
 });

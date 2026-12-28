@@ -15,10 +15,15 @@ export async function runToolCallWithTelemetry(
   if (!scope) return execute(undefined);
   return scope.run(async () => {
     try {
+      scope.setObservation?.("input", toolCall.input);
       return await execute(scope);
     } catch (error) {
       // 业务执行器会在所有正常返回分支按事实收口；这里只负责连 ToolCallStarted/Error
       // 事件发布都直接抛出的非结构化异常，避免 Span 最终只能标记为 missing_terminal。
+      scope.setObservation?.("output", {
+        status: options?.signal?.aborted ? "cancelled" : "failed",
+        message: error instanceof Error ? error.message : "Tool execution failed",
+      });
       if (options?.signal?.aborted) {
         scope.finishCancelled("abort_signal");
       } else {
@@ -26,5 +31,16 @@ export async function runToolCallWithTelemetry(
       }
       throw error;
     }
+  });
+}
+
+export function recordToolFailure(
+  telemetry: ToolExecutionSpanWriter | undefined,
+  result: ToolExecutionResult,
+): void {
+  telemetry?.setObservation?.("output", {
+    success: false,
+    output: result.output,
+    error: { code: result.error?.code, type: result.error?.type, message: result.error?.message },
   });
 }

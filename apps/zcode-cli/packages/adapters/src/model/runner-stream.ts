@@ -67,6 +67,7 @@ import {
 } from "./runner-retry.js";
 import {
   admissionWaitPublishers,
+  observeModelIO,
   createAttemptStatusContext,
   createStatusContext,
   publishModelStatus,
@@ -349,6 +350,7 @@ export async function* runStreamText(input: {
         },
         statusPublishOptions(input, admission),
       );
+      const observeOutput = observeModelIO(input.statusSink, statusContext, options);
       const streamResult = input.runtime.streamText(options);
       result = streamResult;
       streamIterator = streamResult.fullStream[Symbol.asyncIterator]();
@@ -487,6 +489,7 @@ export async function* runStreamText(input: {
             const observation = observeVisibleStreamEvent(visibleEvent, Date.now() - startedAt);
             await publishVisibleMilestones(observation);
             streamOutputCommitted = streamOutputCommitted || observation.outputCommitted;
+            observeOutput?.(visibleEvent);
             yield visibleEvent;
           }
         }
@@ -514,6 +517,7 @@ export async function* runStreamText(input: {
           const observation = observeVisibleStreamEvent(visibleEvent, Date.now() - startedAt);
           await publishVisibleMilestones(observation);
           streamOutputCommitted = streamOutputCommitted || observation.outputCommitted;
+          observeOutput?.(visibleEvent);
           yield visibleEvent;
         }
       }
@@ -523,6 +527,7 @@ export async function* runStreamText(input: {
         const observation = observeVisibleStreamEvent(pendingEvent, Date.now() - startedAt);
         await publishVisibleMilestones(observation);
         streamOutputCommitted = streamOutputCommitted || observation.outputCommitted;
+        observeOutput?.(pendingEvent);
         yield pendingEvent;
       }
 

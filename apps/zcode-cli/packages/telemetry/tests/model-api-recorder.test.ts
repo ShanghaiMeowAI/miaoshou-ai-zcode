@@ -12,6 +12,7 @@ import {
   ModelTransportKind,
   type ModelNetworkStatusEvent,
 } from "@zcode/contracts/model";
+import { langfuseObservationProcessor } from "../src/agent-trace-support.js";
 import { AgentExecutionTelemetryRuntime } from "../src/agent-trace-runtime.js";
 import { ModelApiTelemetryStatusSink } from "../src/model-api-recorder.js";
 
@@ -25,7 +26,7 @@ beforeEach(() => {
   context.setGlobalContextManager(manager);
   exporter = new InMemorySpanExporter();
   provider = new BasicTracerProvider({
-    spanProcessors: [new SimpleSpanProcessor(exporter)],
+    spanProcessors: [langfuseObservationProcessor, new SimpleSpanProcessor(exporter)],
   });
 });
 
@@ -331,3 +332,136 @@ function parentName(spans: ReadableSpan[], childName: string): string | undefine
     (candidate) => candidate.spanContext().spanId === child.parentSpanContext?.spanId,
   )?.name;
 }
+
+it("按请求隔离流式调用，失败重试不混入下一次模型输出", () => {
+  const runtime = new AgentExecutionTelemetryRuntime({
+    tracer: provider.getTracer("test"),
+  });
+  const sink = new ModelApiTelemetryStatusSink({ modelExecution: runtime });
+  const first = baseEvent();
+  const next = { ...first, attempt: 2, requestId: "retry" };
+  const input = { messages: [{ role: "user", content: "选股".repeat(5000) }] };
+  sink.publish({ ...first, type: "model_request_started" });
+  const stream = sink.observeModelIO(first.modelCall.logicalCallId, first.requestId, input);
+  stream?.({ type: "text_delta", text: "first" });
+  sink.publish({
+    ...first,
+    type: "model_request_failed",
+    durationMs: 1,
+    message: "timeout",
+    reason: ModelFailureReason.Timeout,
+    retryable: true,
+  });
+  sink.publish({ ...next, type: "model_request_started" });
+  const retry = sink.observeModelIO(next.modelCall.logicalCallId, next.requestId, input);
+  stream?.({ type: "text_delta", text: "late" });
+  retry?.({ type: "text_delta", text: "第二" });
+  retry?.({ type: "text_delta", text: "次" });
+  retry?.({ type: "tool_call", toolCall: { id: "c", name: "quant", input: { count: 3 } } });
+  sink.publish({
+    ...next,
+    type: "model_request_completed",
+    durationMs: 2,
+    finishReason: "tool-calls",
+  });
+  const spans = exporter.getFinishedSpans();
+  const attempts = spans.filter((s) => s.name === "model_attempt");
+  expect(attempts).toHaveLength(2);
+  expect(JSON.parse(String(attempts[0]!.attributes["langfuse.observation.output"]))).toMatchObject({
+    content: "first",
+  });
+  for (const record of [attempts[1]!, span(spans, "model_call")]) {
+    expect(JSON.parse(String(record.attributes["langfuse.observation.input"]))).toEqual(input);
+    expect(JSON.parse(String(record.attributes["langfuse.observation.output"]))).toMatchObject({
+      content: "第二次",
+      toolCalls: [{ id: "c", name: "quant", input: { count: 3 } }],
+    });
+  }
+});
+
+it("并发请求逆序结束时各自保留非流式工具调用与结果，取消保留已收到的部分", () => {
+  const runtime = new AgentExecutionTelemetryRuntime({
+    tracer: provider.getTracer("test"),
+  });
+  const sink = new ModelApiTelemetryStatusSink({ modelExecution: runtime });
+  const first = baseEvent();
+  const second = { ...first, modelCall: { ...first.modelCall, logicalCallId: "second" } };
+  sink.publish({ ...first, type: "model_request_started" });
+  sink.publish({ ...second, type: "model_request_started" });
+  const a = sink.observeModelIO(first.modelCall.logicalCallId, first.requestId, {
+    messages: ["first"],
+  });
+  const b = sink.observeModelIO("second", second.requestId, { messages: ["second"] });
+  a?.({ type: "text_delta", text: "partial" });
+  const call = { name: "quant", id: "t", input: { count: 5 } };
+  b?.({
+    text: "done",
+    toolCalls: [call],
+    toolResults: [{ ...call, output: { returns: [-2, 0, 1] } }],
+    finishReason: "stop",
+    usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 },
+  });
+  sink.publish({
+    ...second,
+    type: "model_request_completed",
+    durationMs: 10,
+    finishReason: "stop",
+  });
+  sink.publish({
+    ...first,
+    type: "model_request_failed",
+    message: "cancel",
+    reason: ModelFailureReason.Cancelled,
+    retryable: false,
+    durationMs: 11,
+  });
+  const attempts = exporter.getFinishedSpans().filter((s) => s.name === "model_attempt");
+  expect(
+    attempts.map((s) => JSON.parse(String(s.attributes["langfuse.observation.input"])).messages),
+  ).toEqual([["second"], ["first"]]);
+  expect(JSON.parse(String(attempts[0]!.attributes["langfuse.observation.output"]))).toMatchObject({
+    content: "done",
+    toolCalls: [call],
+    toolResults: [{ ...call, output: { returns: [-2, 0, 1] } }],
+  });
+  expect(JSON.parse(String(attempts[1]!.attributes["langfuse.observation.output"]))).toMatchObject({
+    content: "partial",
+    status: "cancelled",
+  });
+  expect(sink.activeCallCount).toBe(0);
+});
+
+it("正文编码不会修改业务对象，循环引用、大整数和敏感字段均隔离", () => {
+  const runtime = new AgentExecutionTelemetryRuntime({
+    tracer: provider.getTracer("test"),
+  });
+  const tool = runtime.startTool({ registeredToolName: "quant", toolCallId: "one" });
+  const shared = { api_key: "hidden-value", limit: 5 };
+  const data: Record<string, unknown> = {
+    first: shared,
+    second: shared,
+    count: 10n,
+    note: "https://host/?token=hidden-value",
+    image: { type: "image", image: "hidden-value" },
+  };
+  data.self = data;
+  tool.setObservation?.("input", data);
+  tool.setObservation?.("output", {
+    get field() {
+      throw new Error("hidden-value");
+    },
+  });
+  tool.finishCompleted();
+  expect(shared.api_key).toBe("hidden-value");
+  const attrs = span(exporter.getFinishedSpans(), "tool_execution").attributes;
+  expect(JSON.stringify(attrs)).not.toContain("hidden-value");
+  expect(JSON.parse(String(attrs["langfuse.observation.input"]))).toMatchObject({
+    first: { limit: 5 },
+    second: { limit: 5 },
+    self: "[circular]",
+    count: "10",
+  });
+  expect(JSON.parse(String(attrs["langfuse.observation.output"]))).toEqual({
+    status: "serialization_failed",
+  });
+});

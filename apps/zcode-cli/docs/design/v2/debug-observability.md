@@ -195,3 +195,22 @@ HTTP adapter 应把当前执行上下文中的顶层 trace 写入出站请求 he
 - API 测试使用临时 fixture 文件，不依赖真实用户日志或 DB。
 - observation events 能在 JSONL/SQLite 源 fingerprint 变化时通过 SSE 发送 `change`，前端收到后会自动重新拉取数据。
 - network capture 能启动本地 HTTP proxy、脱敏敏感 header、按 `traceId` 过滤，并通过 API/SSE 暴露实时请求。
+
+## 妙手 Langfuse 诊断（独立于本地 Debug App）
+
+在现有 CLI OTLP 采集链上允许受控的正文导出。仅妙手 PM2 部署对日本区 Langfuse HTTPS
+标准 traces 端点预设 ZCODE_LANGFUSE_CAPTURE_IO=1。服务器 .env.production 显式值优先，
+仅 1 开启，缺省（普通 CLI）、0、无效值、非目标端点、关闭遥测或未采样均不导出正文。
+该开关不改变采样率，不开启本地 model-io 日志。开关在进程初始化时读取。
+
+- agent_turn 保存用户展示输入与最终回复。model_request_started 建立 attempt 后，Adapter
+  单独交给进程级遥测端口转换后的 SDK messages、tools 和 toolChoice，不把内容放进状态广播。
+  按 logicalCallId + requestId 隔离，每次尝试只接收本轮增量或非流式结果；完成、失败、取消或
+  回收前写入对应 model_attempt，model_call 与直接上级 agent_step 共用最后一次尝试
+  的脱敏 JSON，迟到事件不得覆盖新尝试，工具调用和子代理不得覆盖主模型内容。桌面、移动端协议与会话回放均不变。
+- 工具按独立调用记录参数，以权限与 Hook 调整后的执行输入为准；未执行则保留请求输入。
+  返回结果在执行器终态前写入；异常、拒绝、取消可见失败信息。工具本身的执行和返回契约不变。
+- 仅写 langfuse.observation.input / output 的 JSON 字符串，不沿用短属性截断。
+  排除网络请求头、认证字段、私钥、二进制和供应商私有元数据，其他正文可能含客户信息。
+  不写 Metric、普通日志、SessionEvent。异常不可阻断业务，不回退输出原始数据。
+- 验收覆盖真实 OTLP 解码、长中文、流式工具参数、非流式、失败重试、并发、脱敏和开关。

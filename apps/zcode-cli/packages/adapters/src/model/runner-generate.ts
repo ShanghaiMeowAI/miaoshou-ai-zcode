@@ -41,6 +41,7 @@ import {
 } from "./runner-retry.js";
 import {
   admissionWaitPublishers,
+  observeModelIO,
   createAttemptStatusContext,
   createStatusContext,
   publishModelStatus,
@@ -195,6 +196,7 @@ export async function runGenerateText(input: {
         },
         statusPublishOptions(input, admission),
       );
+      const observeOutput = observeModelIO(input.statusSink, statusContext, options);
 
       // 部分非流式 provider/fetch 兼容层收到 AbortSignal 后不会及时 settle
       // generateText promise，导致 runtime 已 Stop，goal verifier 仍要等上游自然返回才收口。
@@ -319,6 +321,15 @@ export async function runGenerateText(input: {
         statusContext,
         startedAt,
         toolCallCount: toolCalls?.length ?? 0,
+        usage,
+      });
+      observeOutput?.({
+        text,
+        reasoning,
+        toolCalls,
+        toolResults,
+        sources,
+        finishReason: result.finishReason,
         usage,
       });
       await publishModelStatus(

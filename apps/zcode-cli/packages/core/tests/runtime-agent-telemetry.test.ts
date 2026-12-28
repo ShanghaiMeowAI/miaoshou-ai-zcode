@@ -96,7 +96,8 @@ describe("AgentRuntime telemetry integration", () => {
 
   it("只在 Turn/Step 权威边界调用端口，并由 Scope 包裹真实模型执行", async () => {
     const lifecycle: string[] = [];
-    const telemetry = createRecordingTelemetry(lifecycle);
+    const observed: Record<string, unknown> = {};
+    const telemetry = createRecordingTelemetry(lifecycle, observed);
     const runtime = createTestAgentRuntime(
       createSessionId("runtime-agent-telemetry"),
       {
@@ -124,6 +125,10 @@ describe("AgentRuntime telemetry integration", () => {
     const result = await runtime.executeTurn("hello");
 
     expect(result.response).toBe("done");
+    expect(observed).toEqual({
+      input: { role: "user", content: "hello" },
+      output: { role: "assistant", content: "done" },
+    });
     expect(lifecycle).toEqual([
       "turn.start",
       "turn.run",
@@ -220,7 +225,10 @@ describe("AgentRuntime telemetry integration", () => {
   );
 });
 
-function createRecordingTelemetry(lifecycle: string[]): AgentExecutionTelemetryPort {
+function createRecordingTelemetry(
+  lifecycle: string[],
+  observed?: Record<string, unknown>,
+): AgentExecutionTelemetryPort {
   return {
     abandonSession() {},
     captureCausation() {
@@ -280,6 +288,9 @@ function createRecordingTelemetry(lifecycle: string[]): AgentExecutionTelemetryP
       lifecycle.push("turn.start");
       return {
         ...recordingBase("turn", lifecycle),
+        setObservation(direction, value) {
+          if (observed) observed[direction] = value;
+        },
         finishCancelled: (reason: string) => lifecycle.push(`turn.cancel:${reason}`),
         finishCompleted: () => lifecycle.push("turn.end:completed"),
         finishFailed: (stage: string) => lifecycle.push(`turn.fail:${stage}`),

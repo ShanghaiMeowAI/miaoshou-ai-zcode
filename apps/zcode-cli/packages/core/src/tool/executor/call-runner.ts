@@ -53,7 +53,7 @@ import {
   resolveTimeoutMs,
 } from "./timeout.js";
 import { createToolModelStatusSink, withDefaultToolModelStatusSink } from "./model-status-sink.js";
-import { runToolCallWithTelemetry } from "./telemetry.js";
+import { recordToolFailure, runToolCallWithTelemetry } from "./telemetry.js";
 import {
   withAutomationCreateLimitTurnStop,
   withPlanExitDeniedTurnStop,
@@ -80,16 +80,26 @@ export async function executeToolCall(
   const admission = resolveDeferredToolCall(toolCall, options?.toolSearch, deps.registry);
   if (admission.error) {
     const result = createErrorResult(admission.call, admission.error);
-    await emitToolCallError(
+    const registered = deps.registry.get(toolCall.name);
+    return runToolCallWithTelemetry(
       deps,
-      toolCall.id,
-      options?.traceContext ??
-        deps.traceContext ??
-        createRootTraceContext({ sessionId: deps.sessionId, turnId: deps.turnId }),
-      deps.turnId,
-      result.error,
+      { ...toolCall, name: registered?.metadata.name ?? "unknown" },
+      options,
+      async (telemetry) => {
+        await emitToolCallError(
+          deps,
+          toolCall.id,
+          options?.traceContext ??
+            deps.traceContext ??
+            createRootTraceContext({ sessionId: deps.sessionId, turnId: deps.turnId }),
+          deps.turnId,
+          result.error,
+        );
+        recordToolFailure(telemetry, result);
+        telemetry?.finishFailed("validation", "parse", result.error);
+        return result;
+      },
     );
-    return result;
   }
   // 历史只保存一份原始目标参数；执行/Hook 可修改的对象在执行入口独立复制。
   toolCall = admission.call.modelCallWrapper
@@ -183,6 +193,7 @@ async function executeToolCallImpl(
       toolCallId: toolCall.id,
       toolName: toolCall.name,
     });
+    recordToolFailure(telemetry, result);
     telemetry?.finishFailed("lookup", "configuration", result.error);
     return result;
   }
@@ -207,6 +218,8 @@ async function executeToolCallImpl(
       undefined,
       pluginId,
     );
+    recordToolFailure(telemetry, result);
+    telemetry?.finishCancelled("abort_signal");
     return result;
   }
   if (lifetime)
@@ -224,6 +237,7 @@ async function executeToolCallImpl(
         canonicalToolCall,
         createCoreError(CoreErrorType.ToolCancelled, "Tool execution cancelled"),
       );
+      recordToolFailure(telemetry, result);
       telemetry?.finishCancelled("abort_signal");
       return result;
     }
@@ -270,6 +284,7 @@ async function executeToolCallImpl(
         undefined,
         pluginId,
       );
+      recordToolFailure(telemetry, result);
       telemetry?.finishFailed("validation", "parse", result.error);
       return result;
     }
@@ -295,6 +310,7 @@ async function executeToolCallImpl(
       );
       // 工具专属校验以普通失败结果返回，不走 handler 执行的 try/catch 失败收口。
       // 先发出 ToolCallError 更新工具行，再显式标记遥测失败，避免被记录为 abandoned。
+      recordToolFailure(telemetry, result);
       telemetry?.finishFailed("validation", "parse", result.error);
       return result;
     }
@@ -323,6 +339,7 @@ async function executeToolCallImpl(
           undefined,
           pluginId,
         );
+        recordToolFailure(telemetry, result);
         telemetry?.finishFailed("validation", "parse", result.error);
         return result;
       }
@@ -374,6 +391,7 @@ async function executeToolCallImpl(
         await formatPreToolHookContexts(),
       );
       telemetry?.setPermissionDecision("denied");
+      recordToolFailure(telemetry, result);
       telemetry?.finishDenied("policy_denied");
       return result;
     }
@@ -393,6 +411,7 @@ async function executeToolCallImpl(
           createErrorResult(canonicalToolCall, hookInputValidation),
           await formatPreToolHookContexts(),
         );
+        recordToolFailure(telemetry, result);
         telemetry?.finishFailed("validation", "parse", result.error);
         return result;
       }
@@ -432,6 +451,7 @@ async function executeToolCallImpl(
         ),
         await formatPreToolHookContexts(),
       );
+      recordToolFailure(telemetry, result);
       if (result.error?.type === CoreErrorType.PermissionDenied) {
         telemetry?.finishDenied("user_denied");
       } else {
@@ -444,6 +464,7 @@ async function executeToolCallImpl(
       return result;
     }
     executionInput = permissionResult.executionInput;
+    telemetry?.setObservation?.("input", executionInput);
     const permissionWaitMs = permissionResult.permissionWaitMs;
     const inputAdjustments = permissionResult.inputAdjustments;
 
@@ -713,6 +734,7 @@ async function executeToolCallImpl(
         toolName: canonicalToolCall.name,
       });
 
+      telemetry?.setObservation?.("output", result.output);
       telemetry?.setOutputBytes(serialization.returnedBytes);
       telemetry?.setOutputTruncated(serialization.truncated);
       telemetry?.finishCompleted();
@@ -779,6 +801,7 @@ async function executeToolCallImpl(
         },
       );
 
+      recordToolFailure(telemetry, result);
       if (options?.signal?.aborted || result.error?.type === CoreErrorType.ToolCancelled) {
         telemetry?.finishCancelled("abort_signal");
       } else {

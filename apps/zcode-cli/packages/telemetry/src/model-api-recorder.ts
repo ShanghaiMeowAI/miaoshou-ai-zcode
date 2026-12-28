@@ -1,5 +1,7 @@
 import type {
   ModelNetworkStatusEvent,
+  ModelObservationInput,
+  ModelOutputObserver,
   ModelRequestCompletedStatusEvent,
   ModelRequestFailedStatusEvent,
   ModelStatusSink,
@@ -25,6 +27,7 @@ interface ModelApiTelemetryStatusSinkOptions {
 }
 
 interface AttemptState {
+  finishIO?: (status: string, finishReason?: string) => void;
   requestId: string;
   writer: ModelAttemptSpanWriter;
 }
@@ -60,6 +63,71 @@ export class ModelApiTelemetryStatusSink implements ModelStatusSink {
     this.modelExecution = options.modelExecution;
     this.now = options.now ?? Date.now;
     this.onWarning = options.onWarning;
+  }
+
+  observeModelIO(
+    logicalCallId: string,
+    requestId: string,
+    input: ModelObservationInput,
+  ): ModelOutputObserver | undefined {
+    const call = this.calls.get(logicalCallId);
+    const attempt = call?.attempts.get(requestId);
+    if (!call || !attempt?.writer.setObservation || attempt.finishIO) return undefined;
+    attempt.writer.setObservation("input", input);
+    const text: string[] = [];
+    const reasoning: string[] = [];
+    const toolCalls: unknown[] = [];
+    const toolResults: unknown[] = [];
+    const sources: unknown[] = [];
+    const pending = new Map<string, { name: string; input: string }>();
+    attempt.finishIO = (status, finishReason) => {
+      const output = {
+        role: "assistant",
+        content: text.join(""),
+        reasoning: reasoning.length ? reasoning.join("") : undefined,
+        toolCalls: toolCalls.length ? toolCalls : undefined,
+        toolResults: toolResults.length ? toolResults : undefined,
+        sources: sources.length ? sources : undefined,
+        incompleteToolCalls: pending.size ? Object.fromEntries(pending) : undefined,
+        status,
+        finishReason,
+      };
+      attempt.writer.setObservation?.("output", output);
+    };
+    return (part) => {
+      if (call.attempts.get(requestId) !== attempt) return;
+      if (!("type" in part)) {
+        text.push(part.text);
+        for (const block of part.reasoning ?? []) reasoning.push(block.text);
+        for (const item of part.toolCalls ?? []) toolCalls.push(item);
+        for (const item of part.toolResults ?? []) toolResults.push(item);
+        for (const item of part.sources ?? []) sources.push(item);
+        return;
+      }
+      switch (part.type) {
+        case "text_delta":
+          text.push(part.text);
+          break;
+        case "reasoning_delta":
+          reasoning.push(part.text);
+          break;
+        case "tool_input_start":
+          pending.set(part.id, { name: part.toolName, input: "" });
+          break;
+        case "tool_input_delta": {
+          const callInput = pending.get(part.id);
+          if (callInput) callInput.input += part.delta;
+          break;
+        }
+        case "tool_call":
+          pending.delete(part.toolCall.id);
+          toolCalls.push(part.toolCall);
+          break;
+        case "provider_tool_result":
+          toolResults.push(part);
+          break;
+      }
+    };
   }
 
   publish(event: ModelNetworkStatusEvent): void {
@@ -174,12 +242,17 @@ export class ModelApiTelemetryStatusSink implements ModelStatusSink {
         return;
       case "model_request_failed":
         if (!attempt) return;
+        attempt.finishIO?.(
+          event.reason === ModelFailureReason.Cancelled ? "cancelled" : "failed",
+          event.reason,
+        );
         this.finishFailedAttempt(call, attempt, event, failureError);
         call.attempts.delete(event.requestId);
         if (!event.retryable) this.finishFailedCall(call, event, failureError);
         return;
       case "model_request_completed":
         if (!attempt) return;
+        attempt.finishIO?.("completed", event.finishReason);
         this.finishCompletedAttempt(attempt.writer, event);
         call.attempts.delete(event.requestId);
         call.writer.finishCompleted();
@@ -371,6 +444,7 @@ export class ModelApiTelemetryStatusSink implements ModelStatusSink {
     reason: "missing_terminal" | "session_shutdown" | "process_shutdown",
   ): void {
     for (const attempt of call.attempts.values()) {
+      attempt.finishIO?.("abandoned", reason);
       attempt.writer.finishAbandoned(reason);
     }
     call.attempts.clear();

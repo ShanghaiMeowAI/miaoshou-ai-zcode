@@ -20,6 +20,7 @@ describe("ToolExecutor Agent telemetry", () => {
   it("在统一 Executor 边界使用 canonical tool name 包裹完整执行", async () => {
     const lifecycle: string[] = [];
     let start: ToolTraceStart | undefined;
+    const observed: Record<string, unknown> = {};
     const sessionId = createSessionId("tool-agent-telemetry");
     const turnId = createTurnId("turn-agent-telemetry");
     const toolCallId = createToolCallId("tool-call-agent-telemetry");
@@ -43,9 +44,13 @@ describe("ToolExecutor Agent telemetry", () => {
       },
     });
     const executor = createToolExecutor({
-      agentTelemetry: recordingTelemetry(lifecycle, (input) => {
-        start = input;
-      }),
+      agentTelemetry: recordingTelemetry(
+        lifecycle,
+        (input) => {
+          start = input;
+        },
+        observed,
+      ),
       agentTelemetryActorKind: "workflow_child",
       emitEvent: async () => {},
       permissionService: new PermissionService(defaultPermissionConfig),
@@ -65,6 +70,7 @@ describe("ToolExecutor Agent telemetry", () => {
     );
 
     expect(result.success).toBe(true);
+    expect(observed).toEqual({ input: {}, output: "ok" });
     expect(start).toMatchObject({
       registeredToolName: "TraceCanonical",
       toolCallId,
@@ -82,13 +88,18 @@ describe("ToolExecutor Agent telemetry", () => {
 
   it("未注册工具名在远端 Trace 中归入 unknown，业务错误仍保留原名", async () => {
     let start: ToolTraceStart | undefined;
+    const observed: Record<string, unknown> = {};
     const sessionId = createSessionId("tool-agent-unknown");
     const turnId = createTurnId("turn-agent-unknown");
     const registry = createToolRegistry();
     const executor = createToolExecutor({
-      agentTelemetry: recordingTelemetry([], (input) => {
-        start = input;
-      }),
+      agentTelemetry: recordingTelemetry(
+        [],
+        (input) => {
+          start = input;
+        },
+        observed,
+      ),
       emitEvent: async () => {},
       permissionService: new PermissionService(defaultPermissionConfig),
       registry,
@@ -103,6 +114,10 @@ describe("ToolExecutor Agent telemetry", () => {
     });
 
     expect(start?.registeredToolName).toBe("unknown");
+    expect(observed).toMatchObject({
+      input: {},
+      output: { success: false, error: { message: result.error?.message } },
+    });
     expect(result.success).toBe(false);
     expect(result.toolName).toBe("untrusted-user-derived-tool-name");
   });
@@ -309,6 +324,7 @@ describe("ToolExecutor Agent telemetry", () => {
 function recordingTelemetry(
   lifecycle: string[],
   onToolStart: (input: ToolTraceStart) => void,
+  observed?: Record<string, unknown>,
 ): AgentExecutionTelemetryPort {
   return {
     abandonSession() {},
@@ -329,6 +345,9 @@ function recordingTelemetry(
       lifecycle.push("tool.start");
       let ended = false;
       const writer: ToolExecutionSpanWriter = {
+        setObservation(direction, value) {
+          if (observed && !ended) observed[direction] = value;
+        },
         captureCausation: () => undefined,
         finishCancelled(reason) {
           if (ended) return;

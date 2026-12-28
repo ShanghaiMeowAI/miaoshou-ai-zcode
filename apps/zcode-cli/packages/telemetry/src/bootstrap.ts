@@ -84,6 +84,19 @@ export function resolveOtlpTraceEndpoint(env: EnvRecord): string | undefined {
   return parsed.toString();
 }
 
+export function shouldCaptureLangfuseIO(env: EnvRecord): boolean {
+  if (env.ZCODE_LANGFUSE_CAPTURE_IO !== "1") return false;
+  const endpoint = resolveOtlpTraceEndpoint(env);
+  if (!endpoint) return false;
+  const url = new URL(endpoint);
+  return (
+    url.origin === "https://jp.cloud.langfuse.com" &&
+    !url.username &&
+    !url.password &&
+    url.pathname.replace(/\/$/u, "") === "/api/public/otel/v1/traces"
+  );
+}
+
 export function resolveOtlpMetricEndpoint(env: EnvRecord): string | undefined {
   const metricEndpoint = env.OTEL_EXPORTER_OTLP_METRICS_ENDPOINT?.trim();
   if (metricEndpoint) return validHttpUrl(metricEndpoint);
@@ -189,6 +202,7 @@ async function createPreparedOwner(
     const { createOwnedAgentTelemetryRuntime } = await import("./otlp-exporter.js");
     return createOwnedAgentTelemetryRuntime({
       endpoint,
+      captureIO: shouldCaptureLangfuseIO(env),
       headers: parseOtlpHeaders(
         env.OTEL_EXPORTER_OTLP_TRACES_HEADERS ?? env.OTEL_EXPORTER_OTLP_HEADERS,
       ),

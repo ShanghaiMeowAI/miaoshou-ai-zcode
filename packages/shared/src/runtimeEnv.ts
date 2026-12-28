@@ -90,6 +90,7 @@ const SANITIZED_RUNTIME_ENV_KEYS = [
   "OTEL_RESOURCE_ATTRIBUTES",
   "OTEL_EXPORTER_OTLP_COMPRESSION",
   "ZCODE_MODEL_TELEMETRY_ENABLED",
+  "ZCODE_LANGFUSE_CAPTURE_IO",
   "ZCODE_TELEMETRY_DEVICE_MID",
   // 历史身份变量不再受支持，但仍须从所有子进程环境剔除，避免旧配置把原始账号
   // 或可伪造 hash 泄漏给 Host、Bash 与 MCP。
@@ -289,6 +290,7 @@ function isZCodeAgentTelemetryEnvKey(key: string): boolean {
   return (
     key.startsWith("OTEL_") ||
     key.startsWith("ZCODE_TELEMETRY_") ||
+    key === "ZCODE_LANGFUSE_CAPTURE_IO" ||
     key === "ZCODE_MODEL_TELEMETRY_ENABLED"
   );
 }

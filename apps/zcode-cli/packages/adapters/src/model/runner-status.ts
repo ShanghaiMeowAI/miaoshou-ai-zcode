@@ -4,6 +4,8 @@ import type {
   ModelNetworkStatusEvent,
   ModelReasoningCallHint,
   ModelStatusSink,
+  ModelObservationInput,
+  ModelOutputObserver,
   ModelTransportKind,
   ModelRequestSessionFeature,
   ModelRequestSessionType as ModelRequestSessionTypeValue,
@@ -481,5 +483,30 @@ export function logLocalModelMilestone(
     });
   } catch {
     /* 诊断不能中断流或重试。 */
+  }
+}
+
+// 只向进程级 telemetry sink 转交白名单字段，不进入 SessionEvent、并发治理或日志。
+export function observeModelIO(
+  sink: ModelStatusSink | undefined,
+  context: ModelStatusContext,
+  options: ModelObservationInput,
+): ModelOutputObserver | undefined {
+  try {
+    const receiver = sink?.observeModelIO?.(context.modelCall.logicalCallId, context.requestId, {
+      messages: options.messages,
+      tools: options.tools,
+      toolChoice: options.toolChoice,
+    });
+    if (!receiver) return undefined;
+    return (part) => {
+      try {
+        receiver(part);
+      } catch {
+        // 观测失败不能影响流的消费、重试或终态。
+      }
+    };
+  } catch {
+    return undefined;
   }
 }
