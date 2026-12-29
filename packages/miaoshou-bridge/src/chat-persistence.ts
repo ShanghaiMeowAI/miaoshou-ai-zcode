@@ -70,11 +70,13 @@ export function bootstrapTurnPersistence(params: {
    *  是简短可见文本，落库必须用后者，否则历史回显整段文档全文 */
   displayMessage?: string;
   isResume: boolean;
+  runKind?: "chat" | "resume" | "retry" | "edit" | "evaluation";
 }): TurnStreamBootstrap {
   const runWriter = createRunSnapshotWriter({
     conversationId: params.conversationId,
     runId: params.runId,
     userId: params.userId,
+    runKind: params.runKind,
     getBlocks: params.getBlocks,
   });
   runWriter.start();

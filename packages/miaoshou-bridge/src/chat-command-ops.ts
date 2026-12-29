@@ -28,7 +28,7 @@ import {
 } from "./chat-shared.js";
 import { handleSessionEvent, type StreamAccumulator } from "./chat-stream-events.js";
 import { handlePermissionRequestedEvent, resolvePermissionWith } from "./approval-routes.js";
-import { createRunSnapshotWriter } from "./chat-run-sync.js";
+import { buildRunOutcome, createRunSnapshotWriter, recordTurnFailure } from "./chat-run-sync.js";
 import { attachTurnHub } from "./chat-turn-hub.js";
 import { awaitTurnPersist, persistChatUserMessage, persistTurnResult } from "./chat-persistence.js";
 import { type MiaoshouUserIdentity, rememberUserToken } from "./index.js";
@@ -432,8 +432,10 @@ export async function handleMessageCommand(
         conversationId: tracked.conversationId,
         runId,
         userId: identity.userId,
+        runKind: args.mode,
         getBlocks: () => recordedBlocks,
       });
+      let turnFailure: { code: string; message: string } | undefined;
       // 初始快照立即写：重试/编辑轮次开头刷新也要能拿到 active_run_id
       runWriter.start();
       // 接入轮次事件总线：原响应是第一个观察者，刷新后的重连页面共享同一总线
@@ -622,17 +624,24 @@ export async function handleMessageCommand(
           if (event.type === "turn.completed" || event.type === "turn.failed") {
             if (event.type === "turn.failed") {
               const failure = (event.payload ?? {}) as { error?: { message?: string } };
-              const failureMessage = failure.error?.message ?? "本轮执行失败";
+              turnFailure = recordTurnFailure({
+                runId,
+                userId: identity.userId,
+                conversationId: tracked.conversationId,
+                turnKey: `${tracked.sessionId}:${runId}`,
+                mode: args.mode,
+                failure,
+              });
               recordedBlocks.push({
                 type: "text",
-                content: `本轮执行失败：${failureMessage}`,
+                content: `本轮执行失败：${turnFailure.message}`,
               });
               runWriter.markDirty();
               writeEvent(
                 {
                   type: "error",
-                  message: failureMessage,
-                  error: failure.error?.message ?? "turn_failed",
+                  message: turnFailure.message,
+                  error: turnFailure.message,
                   run_id: runId,
                 },
                 false,
@@ -681,7 +690,9 @@ export async function handleMessageCommand(
           }),
         );
       }
-      await runWriter.finish();
+      await runWriter.finish(
+        buildRunOutcome({ blocks: recordedBlocks, turnFailure, interrupted: false, hasPendingApproval: false }),
+      );
       if (!settled || finalDoneEvent) {
         if (finalDoneEvent) writeFinalEvent(finalDoneEvent);
       }

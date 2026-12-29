@@ -44,6 +44,22 @@ quant MCP 配置，并提供平台前端兼容的 SSE 聊天、审批与取消�
   同格式（回放去重/审批挂起/落库收尾全部复用）。进程重启后先按平台会话表
   持久化的运行时标识冷恢复会话再执行；恢复失败才显式 409，绝不静默改写到
   错误的新会话上。
+- 轮次终态如实登记：运行快照（`POST /internal/bridge/runs`）的终态有三种，
+  `completed`、`failed`、`interrupted`，由本层按运行时事件判定，不再一律写
+  `completed`。`turn.failed`、`turn.completed` 的 `resultType` 不是
+  `success`/`cancelled`、以及流异常收口三种情况写 `failed` 并带
+  `error_code`/`error_message`；用户主动停止或客户端断流写 `interrupted`。
+  轮次结束既无助手文本、又无挂起审批、也无工具结果时 `has_empty_response`
+  为真（完成但空回答，平台按失败归类）。服务端在终态时同步落一行
+  agent_run_facts 供运营后台排障，消息表里的"本轮执行失败"文本块照旧保留。
+  每次失败同时打一条结构化 `console.error`，`grep 轮次失败` 可直接命中 pm2 日志。
+- 额度拒绝留痕：`429 AI_QUOTA_EXCEEDED` 在创建 agent_runs 之前返回，此前
+  平台无任何记录。拦截时经 `POST /internal/bridge/runs/rejected` 上报一条
+  `status=rejected` 的事实（fire-and-forget，不阻塞向前端返回 429）。
+- 模型调用失败登记：轮次失败时经 `POST /internal/bridge/usage` 上报
+  `status=failed` 的用量记录（token 全零，带错误码与供应商原文），幂等键
+  `zcode_failed:{zcodeSessionId}:{runtimeExecutionId}`。失败登记不受
+  `AGENT_USAGE_METERING_ENABLED` 控制：关掉计量不能让故障消失。
 
 与其它模块的交集：
 

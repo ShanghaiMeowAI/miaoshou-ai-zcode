@@ -43,6 +43,48 @@ describe("createRunSnapshotWriter", () => {
     });
   });
 
+  // 修复依据：此前 finish() 无条件写 completed，轮次失败被记成正常完成
+  it("finish 按真实终态写 failed / interrupted，并带上错误码与监控字段", async () => {
+    const { createRunSnapshotWriter } = await import("./chat-run-sync.js");
+    const writer = createRunSnapshotWriter({
+      conversationId: 9,
+      runId: "run_402",
+      userId: "42",
+      runKind: "chat",
+      getBlocks: () => [{ type: "text", content: "本轮执行失败：Insufficient Balance" }],
+    });
+    await writer.finish({
+      status: "failed",
+      errorCode: "insufficient_balance",
+      errorMessage: "Insufficient Balance",
+      hasToolFailure: true,
+      toolCallCount: 2,
+      failedToolCount: 1,
+      lastToolName: "backtest_run",
+      lastToolErrorCode: "SERVICE_UNREACHABLE",
+    });
+    expect(upsertBridgeRun.mock.calls.at(-1)?.[0]).toMatchObject({
+      status: "failed",
+      errorCode: "insufficient_balance",
+      errorMessage: "Insufficient Balance",
+      runKind: "chat",
+      hasToolFailure: true,
+      toolCallCount: 2,
+      failedToolCount: 1,
+      lastToolName: "backtest_run",
+      lastToolErrorCode: "SERVICE_UNREACHABLE",
+    });
+
+    const interrupted = createRunSnapshotWriter({
+      conversationId: 9,
+      runId: "run_stop",
+      userId: "42",
+      getBlocks: () => [],
+    });
+    await interrupted.finish({ status: "interrupted" });
+    expect(upsertBridgeRun.mock.calls.at(-1)?.[0]).toMatchObject({ status: "interrupted" });
+  });
+
   it("没有会话编号时不写（回写降级）", async () => {
     const { createRunSnapshotWriter } = await import("./chat-run-sync.js");
     const writer = createRunSnapshotWriter({

@@ -62,6 +62,7 @@ import {
   persistResumeUserAction,
   replayDeniedToolResults,
 } from "./chat-persistence.js";
+import { buildRunOutcome, recordTurnFailure, reportQuotaRejected } from "./chat-run-sync.js";
 import {
   fetchBridgeQuota,
   mapZcodeTurnUsageToQuotaUsage,
@@ -316,6 +317,12 @@ export function registerMiaoshouChatRoutes(app: Hono, services: ServiceCollectio
           period === "weekly"
             ? "本周 AI 额度已用完，下周重置后再试"
             : "今日 AI 额度已用完，明日重置后再试";
+        reportQuotaRejected({
+          runId,
+          userId: identity.userId,
+          conversationId: tracked?.conversationId ?? bridgeConversation?.id,
+          message: messageText,
+        });
         releaseTurnGate();
         releaseStreamSlot();
         return c.json(
@@ -431,6 +438,8 @@ export function registerMiaoshouChatRoutes(app: Hono, services: ServiceCollectio
         const registeredToolNames = new Map<string | undefined, string>();
         let foregroundExecutionId: string | undefined;
         let interruptedEnd = false;
+        // 运行时报出的失败：turn.failed 或 resultType 非 success；finish 时据此写 failed
+        let turnFailure: { code: string; message: string } | undefined;
         // 正常/异常收尾的 done 终态延后到回写落库之后再发：前端收到 done 会立刻
         // 从数据库重拉消息，回写若未完成，审批卡片与工具卡片会被旧数据覆盖回退
         let finalDoneEvent: Record<string, unknown> | undefined;
@@ -483,6 +492,7 @@ export function registerMiaoshouChatRoutes(app: Hono, services: ServiceCollectio
           message,
           displayMessage,
           isResume,
+          runKind: isResume ? "resume" : "chat",
         });
         cleanupFns.push(() => runWriter.dispose());
         runWriter.markDirty();
@@ -709,15 +719,12 @@ export function registerMiaoshouChatRoutes(app: Hono, services: ServiceCollectio
                   completion.resultType !== "success" &&
                   completion.resultType !== "cancelled";
                 if (abnormal) {
-                  writeEvent(
-                    {
-                      type: "error",
-                      message: `本轮未正常结束：${completion.resultType ?? "unknown"}`,
-                      error: completion.resultType ?? "abnormal_termination",
-                      run_id: runId,
-                    },
-                    false,
-                  );
+                  const reason = `本轮未正常结束：${completion.resultType ?? "unknown"}`;
+                  turnFailure = {
+                    code: `RESULT_${String(completion.resultType ?? "UNKNOWN").toUpperCase()}`,
+                    message: reason,
+                  };
+                  writeEvent({ type: "error", message: reason, error: completion.resultType ?? "abnormal_termination", run_id: runId }, false);
                 }
                 finalDoneEvent = {
                   type: "done",
@@ -729,22 +736,20 @@ export function registerMiaoshouChatRoutes(app: Hono, services: ServiceCollectio
                 runExecutionRegistry.delete(runKey);
                 finishSignal.resolve();
               } else if (event.type === "turn.failed") {
-                const failure = (event.payload ?? {}) as {
-                  error?: { message?: string };
-                };
-                const failureMessage = failure.error?.message ?? "本轮执行失败";
+                const failure = (event.payload ?? {}) as { error?: { message?: string } };
+                turnFailure = recordTurnFailure({ runId, userId: identity.userId, conversationId: tracked?.conversationId ?? bridgeConversation?.id, turnKey: `${sessionId}:${foregroundExecutionId ?? "unknown"}`, mode: isResume ? "resume" : "chat", failure });
                 // 失败原因以文本块落库:前端无 error 块类型,文本块可正常回显,
                 // 历史里能查到失败原因
                 recordedBlocks.push({
                   type: "text",
-                  content: `本轮执行失败：${failureMessage}`,
+                  content: `本轮执行失败：${turnFailure.message}`,
                 });
                 runWriter.markDirty();
                 writeEvent(
                   {
                     type: "error",
-                    message: failureMessage,
-                    error: failure.error?.message ?? "turn_failed",
+                    message: turnFailure.message,
+                    error: turnFailure.message,
                     run_id: runId,
                   },
                   false,
@@ -910,9 +915,10 @@ export function registerMiaoshouChatRoutes(app: Hono, services: ServiceCollectio
             zcodeEntityId: resolveTurnEntityId(rowService, workspacePath, tracked.sessionId),
           });
         }
-        // 消息落库之后再置运行完成：前端刷新时优先看到完整消息，
-        // 不会把已结束的轮次误判为运行中
-        await runWriter.finish();
+        // 消息落库之后再置运行终态，终态按实际结果写，不再一律 completed
+        await runWriter.finish(
+          buildRunOutcome({ blocks: recordedBlocks, turnFailure, interrupted: interruptedEnd, hasPendingApproval: pendingPermissions.size > 0 }),
+        );
         // 保留本会话挂起的审批等待 resume 回执；流异常结束且无人应答时，
         // 直接拒绝避免工具悬挂
         if (!interruptedEnd) {

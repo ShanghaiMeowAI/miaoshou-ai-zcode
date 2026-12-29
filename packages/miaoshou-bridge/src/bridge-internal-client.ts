@@ -64,6 +64,17 @@ async function internalPost(path: string, body: unknown): Promise<unknown | unde
   return internalRequest("POST", path, body);
 }
 
+/**
+ * 运行时只给文案不给错误码时，从文案里提一个稳定的错误码：
+ * "Insufficient Balance (request_id: x)" → "insufficient_balance"。
+ * 平台按这个码归类故障，供应商余额不足归到平台故障，不是用户的问题。
+ */
+export function extractProviderErrorCode(message: string): string {
+  const head = message.split(/[(:：]/)[0]?.trim() ?? "";
+  const code = head.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  return (code || "turn_failed").slice(0, 80);
+}
+
 export interface BridgeRunSnapshot {
   conversationId: number;
   runId: string;
@@ -72,6 +83,18 @@ export interface BridgeRunSnapshot {
   blocks: Array<Record<string, unknown>>;
   errorCode?: string;
   errorMessage?: string;
+  /** 以下为终态时一并上报的监控字段，服务端落 agent_run_facts 供运营后台排障 */
+  runKind?: "chat" | "resume" | "retry" | "edit" | "evaluation";
+  hasEmptyResponse?: boolean;
+  hasToolFailure?: boolean;
+  toolCallCount?: number;
+  failedToolCount?: number;
+  lastToolName?: string;
+  lastToolErrorCode?: string;
+  model?: string;
+  provider?: string;
+  usage?: Record<string, number>;
+  durationMs?: number;
 }
 
 /**
@@ -87,6 +110,39 @@ export function upsertBridgeRun(snapshot: BridgeRunSnapshot): void {
     blocks: snapshot.blocks,
     error_code: snapshot.errorCode,
     error_message: snapshot.errorMessage,
+    ...(snapshot.runKind ? { run_kind: snapshot.runKind } : {}),
+    has_empty_response: snapshot.hasEmptyResponse === true,
+    has_tool_failure: snapshot.hasToolFailure === true,
+    tool_call_count: snapshot.toolCallCount ?? 0,
+    failed_tool_count: snapshot.failedToolCount ?? 0,
+    ...(snapshot.lastToolName ? { last_tool_name: snapshot.lastToolName } : {}),
+    ...(snapshot.lastToolErrorCode ? { last_tool_error_code: snapshot.lastToolErrorCode } : {}),
+    ...(snapshot.model ? { model: snapshot.model } : {}),
+    ...(snapshot.provider ? { provider: snapshot.provider } : {}),
+    ...(snapshot.usage ? { usage: snapshot.usage } : {}),
+    ...(snapshot.durationMs !== undefined ? { duration_ms: snapshot.durationMs } : {}),
+  });
+}
+
+/**
+ * 额度拒绝上报：429 在创建 agent_runs 之前返回，这是平台唯一能留下痕迹的入口。
+ * fire-and-forget，不阻塞向前端返回 429。
+ */
+export function reportBridgeRunRejected(params: {
+  conversationId?: number;
+  runId: string;
+  userId: string;
+  errorCode: string;
+  errorMessage: string;
+  runKind?: BridgeRunSnapshot["runKind"];
+}): void {
+  void internalPost("/internal/bridge/runs/rejected", {
+    conversation_id: params.conversationId,
+    run_id: params.runId,
+    user_id: params.userId,
+    error_code: params.errorCode,
+    error_message: params.errorMessage,
+    ...(params.runKind ? { run_kind: params.runKind } : {}),
   });
 }
 
@@ -314,5 +370,32 @@ export function reportBridgeUsage(snapshot: BridgeUsageSnapshot): void {
     ...(snapshot.conversationId ? { conversation_id: snapshot.conversationId } : {}),
     idempotency_key: `zcode_turn:${snapshot.turnKey}`,
     usage: snapshot.usage,
+  });
+}
+
+/**
+ * 模型调用失败登记：token 全零、只留错误码与供应商原文，服务端写 status=failed。
+ * 失败登记不受计量开关控制，关掉计量不能让故障消失。
+ */
+export function reportBridgeModelFailure(params: {
+  userId: string;
+  conversationId?: number;
+  runId: string;
+  turnKey: string;
+  errorCode: string;
+  errorMessage: string;
+  providerRequestId?: string;
+}): void {
+  void internalPost("/internal/bridge/usage", {
+    user_id: Number(params.userId),
+    run_id: params.runId,
+    operation: "agent",
+    ...(params.conversationId ? { conversation_id: params.conversationId } : {}),
+    idempotency_key: `zcode_failed:${params.turnKey}`,
+    usage: mapZcodeTurnUsageToQuotaUsage({}),
+    status: "failed",
+    error_code: params.errorCode,
+    error_message: params.errorMessage,
+    ...(params.providerRequestId ? { provider_request_id: params.providerRequestId } : {}),
   });
 }
