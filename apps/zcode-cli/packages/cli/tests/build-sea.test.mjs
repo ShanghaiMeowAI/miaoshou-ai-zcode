@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+import { missingComponents } from "../../../tests/optional-components.mjs";
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -5,7 +7,7 @@ import { createReadStream } from "node:fs";
 import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { promisify } from "node:util";
@@ -471,7 +473,22 @@ test("fails SEA packaging when a target runtime tool is missing", async () => {
   }
 });
 
-test("includes TUI workspace runtime package assets", async () => {
+function linuxTuiPrerequisite() {
+  // 只允许跨平台安装缺少目标二进制。本平台的必需依赖损坏仍须失败。
+  if (process.platform === "linux" && process.arch === "x64") return false;
+  const native = opentuiNativePackageForTarget("linux-x64");
+  const fromTui = createRequire(new URL("../../tui/package.json", import.meta.url));
+  const fromCore = createRequire(fromTui.resolve("@mbears/opentui-core"));
+  try {
+    fromCore.resolve(native);
+    return false;
+  } catch (error) {
+    if (error.code !== "MODULE_NOT_FOUND") throw error;
+    return `Cross-target SEA assets require ${native} on ${process.platform}-${process.arch}`;
+  }
+}
+
+test("includes TUI workspace runtime package assets", { skip: linuxTuiPrerequisite() }, async () => {
   const directory = await mkdtemp(join(tmpdir(), "zcode-sea-tui-assets-"));
   const root = join(import.meta.dirname, "../../..");
 
@@ -598,7 +615,7 @@ test("includes the pinned Playwright runtime required by headless Browser Use", 
   }
 });
 
-test("keeps the Browser Use SEA release at 0.5.1 with complete runtime assets", async () => {
+test("keeps the Browser Use SEA release at 0.5.1 with complete runtime assets", { skip: missingComponents("browser-use-plugin") }, async () => {
   const root = join(import.meta.dirname, "../../..");
   const browserUsePlugin = officialSeaPlugins.find((plugin) => plugin.name === "browser-use");
   assert.equal(browserUsePlugin?.version, "0.5.1");
@@ -637,7 +654,7 @@ test("keeps the Browser Use SEA release at 0.5.1 with complete runtime assets", 
   );
 });
 
-test("keeps SEA official plugin versions aligned with package and plugin manifests", async () => {
+test("keeps SEA official plugin versions aligned with package and plugin manifests", { skip: missingComponents(...officialSeaPlugins.map((plugin) => basename(plugin.rootPath))) }, async () => {
   const root = join(import.meta.dirname, "../../..");
   for (const plugin of officialSeaPlugins) {
     const packageJson = JSON.parse(
@@ -663,7 +680,7 @@ test("keeps SEA official plugin versions aligned with package and plugin manifes
   }
 });
 
-test("includes bundled official plugin assets", async () => {
+test("includes bundled official plugin assets", { skip: missingComponents(...officialSeaPlugins.map((plugin) => basename(plugin.rootPath))) }, async () => {
   const directory = await mkdtemp(join(tmpdir(), "zcode-sea-plugin-assets-"));
   const root = join(import.meta.dirname, "../../..");
 

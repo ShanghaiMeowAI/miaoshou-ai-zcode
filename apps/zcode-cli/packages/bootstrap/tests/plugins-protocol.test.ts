@@ -1,3 +1,4 @@
+import { missingComponents } from "../../../tests/optional-components.mjs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -424,7 +425,7 @@ describe("plugins protocol contracts", () => {
     }
   });
 
-  it("projects the host node_repl association for the official browser-use plugin", async () => {
+  it.skipIf(!!missingComponents("browser-use-plugin"))("projects the host node_repl association for the official browser-use plugin", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-browser-host-mcp-protocol-"));
     const previousStorageDir = process.env.ZCODE_STORAGE_DIR;
     process.env.ZCODE_STORAGE_DIR = join(root, "cli");
@@ -697,7 +698,7 @@ describe("restoreBuiltinPlugin handler", () => {
     }
   });
 
-  it("restores a suppressed bundled plugin through the locked install handler without deadlocking", async () => {
+  it.skipIf(!!missingComponents("skill-creator-plugin"))("restores a suppressed bundled plugin through the locked install handler without deadlocking", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-install-handler-"));
     const storageDir = join(root, "cli");
     process.env.ZCODE_STORAGE_DIR = storageDir;

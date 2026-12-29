@@ -1,3 +1,4 @@
+import { missingComponents } from "../../../tests/optional-components.mjs";
 import * as executionAdapters from "@zcode/adapters/exec";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1171,7 +1172,7 @@ describe("script workflow child runtime — 子代理的技能清单", () => {
 
   // Bug 根因（2026-09-30）：child 自己造 skill adapter 时只带了用户配置的 roots，插件技能根
   // （browser-use 的 control-browser 等）是后来才加到主会话那一份上的，child 这边漂掉了。
-  it("插件技能根与用户配置根都在：actor 看得见 browser-use 的 control-browser", async () => {
+  it.skipIf(!!missingComponents("browser-use-plugin"))("插件技能根与用户配置根都在：actor 看得见 browser-use 的 control-browser", async () => {
     await mkdir(join(tempRoot, "configured", "house-style"), { recursive: true });
     await writeFile(
       join(tempRoot, "configured", "house-style", "SKILL.md"),

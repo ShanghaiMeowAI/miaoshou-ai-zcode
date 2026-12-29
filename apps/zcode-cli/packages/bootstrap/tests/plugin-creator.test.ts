@@ -1,3 +1,4 @@
+import { missingComponents } from "../../../tests/optional-components.mjs";
 import { describe, expect, it } from "vitest";
 import { access, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -12,7 +13,7 @@ import {
 const SEED_ONLY_PLUGIN_NAMES = new Set<string>([OFFICIAL_NODE_REPL_HOST_PLUGIN_NAME]);
 
 describe("bundled Plugin Creator", () => {
-  it("ships a default-enabled creator with every referenced resource and localized description", async () => {
+  it.skipIf(!!missingComponents("plugin-creator-plugin"))("ships a default-enabled creator with every referenced resource and localized description", async () => {
     const definition = OFFICIAL_PLUGIN_DEFINITIONS.find((item) => item.name === "plugin-creator");
     expect(definition).toMatchObject({
       defaultEnabled: true,

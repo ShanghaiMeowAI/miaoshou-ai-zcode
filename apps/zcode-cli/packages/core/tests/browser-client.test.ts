@@ -1,3 +1,4 @@
+import { missingComponents } from "../../../tests/optional-components.mjs";
 import { describe, expect, it, vi } from "vitest";
 import { resolve } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -255,6 +256,8 @@ function reuseFacade(tabs: Array<{ tabId: string; url?: string; active?: boolean
   });
   return { calls, facade: createFacade(execute) };
 }
+
+const itWithBrowser = it.skipIf(!!missingComponents("browser-use-plugin"));
 
 describe("browser-client facade", () => {
   it("list()/get()/getDefault() expose the iab backend model", async () => {
@@ -1072,7 +1075,7 @@ describe("browser-client facade", () => {
     expect("downloadMedia" in strictTab.dom_cua).toBe(false);
   });
 
-  it("browser.documentation() and agent.documentation.get() load plugin docs", async () => {
+  itWithBrowser("browser.documentation() and agent.documentation.get() load plugin docs", async () => {
     const { execute } = fakeExecute();
     const browsers = createFacade(execute, [IAB_INFO], {
       documentationRoot: resolve(process.cwd(), "../browser-use-plugin/docs"),
@@ -1128,7 +1131,7 @@ describe("browser-client facade", () => {
     ).rejects.toThrow(/not found/i);
   });
 
-  it("rejects a cached browser object once the runtime binding is stale", async () => {
+  itWithBrowser("rejects a cached browser object once the runtime binding is stale", async () => {
     const { execute } = fakeExecute();
     let stale = false;
     const assertAvailable = () => {

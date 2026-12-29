@@ -1,14 +1,15 @@
+import { missingComponents } from "../../../tests/optional-components.mjs";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import test from "node:test";
 import {
   collectSeaOfficialPluginAssets,
   officialSeaPlugins,
 } from "../scripts/sea-official-plugin-assets.mjs";
 
-test("includes the document judge agent in official SEA assets", async () => {
+test("includes the document judge agent in official SEA assets", { skip: missingComponents(...officialSeaPlugins.map((plugin) => basename(plugin.rootPath))) }, async () => {
   const stagingDirectory = await mkdtemp(join(tmpdir(), "zcode-sea-document-agent-"));
   const root = join(import.meta.dirname, "../../..");
 

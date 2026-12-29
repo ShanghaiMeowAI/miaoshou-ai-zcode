@@ -1,3 +1,4 @@
+import { missingComponents } from "../../../tests/optional-components.mjs";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -111,6 +112,12 @@ const BUNDLED_ANDROID_PLUGIN_DIST_PATH = fileURLToPath(
   new URL("../../android-emulator-plugin/dist/mcp/server.js", import.meta.url),
 );
 
+const missingPluginSet = !!missingComponents(
+  ...OFFICIAL_PLUGIN_DEFINITIONS.map((plugin) => basename(plugin.rootCandidates[0]!)),
+);
+
+const itWithCreator = it.skipIf(!!missingComponents("skill-creator-plugin"));
+
 describe("ZCode plugins", () => {
   it("starts cached Claude icon migration without blocking overview callers", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-icon-migration-"));
@@ -165,7 +172,7 @@ describe("ZCode plugins", () => {
     }
   });
 
-  it("keeps every bundled plugin package, manifest, and seed version aligned", async () => {
+  it.skipIf(missingPluginSet)("keeps every bundled plugin package, manifest, and seed version aligned", async () => {
     const packagesRoot = fileURLToPath(new URL("../../", import.meta.url));
 
     for (const plugin of OFFICIAL_PLUGIN_DEFINITIONS) {
@@ -195,7 +202,7 @@ describe("ZCode plugins", () => {
     }
   });
 
-  it("declares the ui component type exactly for bundled plugins with UI surfaces", async () => {
+  it.skipIf(missingPluginSet)("declares the ui component type exactly for bundled plugins with UI surfaces", async () => {
     const packagesRoot = fileURLToPath(new URL("../../", import.meta.url));
 
     for (const plugin of OFFICIAL_PLUGIN_DEFINITIONS) {
@@ -223,7 +230,7 @@ describe("ZCode plugins", () => {
     ).toEqual([OFFICIAL_BROWSER_USE_REQUIRED_SEED_PATHS.at(-1)]);
   });
 
-  it("can disable one document plugin without disabling the other formats or search", async () => {
+  it.skipIf(!!missingComponents("documents-plugin", "pdf-plugin", "presentations-plugin", "spreadsheets-plugin", "image-search-plugin"))("can disable one document plugin without disabling the other formats or search", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-document-toggle-"));
     try {
       const userConfigPath = join(root, "config.json");
@@ -293,7 +300,7 @@ describe("ZCode plugins", () => {
     }
   });
 
-  it("keeps the catalog and immutable cache for suppressed built-ins", async () => {
+  itWithCreator("keeps the catalog and immutable cache for suppressed built-ins", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-suppressed-"));
 
     try {
@@ -568,7 +575,7 @@ describe("ZCode plugins", () => {
     }
   });
 
-  it("keeps the ui component type on a suppressed bundled document plugin", async () => {
+  it.skipIf(!!missingComponents("documents-plugin"))("keeps the ui component type on a suppressed bundled document plugin", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-restorable-ui-"));
     const pluginStorageRoot = join(root, "plugins");
     const userConfigPath = join(root, "config.json");
@@ -596,7 +603,7 @@ describe("ZCode plugins", () => {
     }
   });
 
-  it("includes the merged ZCode official marketplace and Claude marketplace for empty storage", async () => {
+  it.skipIf(missingPluginSet)("includes the merged ZCode official marketplace and Claude marketplace for empty storage", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-default-marketplace-"));
 
     try {
@@ -1118,7 +1125,7 @@ describe("ZCode plugins", () => {
     }
   });
 
-  it("uninstalls a built-in by suppressing it and purging config", async () => {
+  itWithCreator("uninstalls a built-in by suppressing it and purging config", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-uninstall-builtin-"));
     const pluginStorageRoot = join(root, "plugins");
     const userConfigPath = join(root, "config.json");
@@ -1196,7 +1203,7 @@ describe("ZCode plugins", () => {
   // fix it only refreshed enabledPlugins on uninstall, keeping the startup-time
   // suppressedBuiltins, so a built-in uninstalled via the facade re-appeared on the next
   // listPlugins() in the SAME process. The facade must also track suppressedBuiltins.
-  it("keeps a built-in uninstalled within the same facade session", async () => {
+  itWithCreator("keeps a built-in uninstalled within the same facade session", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-facade-uninstall-"));
     const pluginStorageRoot = join(root, "plugins");
     const userConfigPath = join(root, "config.json");
@@ -1228,7 +1235,7 @@ describe("ZCode plugins", () => {
     }
   });
 
-  it("restores a suppressed built-in so it re-seeds on next resolve", async () => {
+  itWithCreator("restores a suppressed built-in so it re-seeds on next resolve", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-restore-builtin-"));
     const pluginStorageRoot = join(root, "plugins");
     const userConfigPath = join(root, "config.json");
@@ -1273,7 +1280,7 @@ describe("ZCode plugins", () => {
     }
   });
 
-  it("routes a direct install of a suppressed bundled plugin to restore without creating a marketplace record", async () => {
+  itWithCreator("routes a direct install of a suppressed bundled plugin to restore without creating a marketplace record", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-install-bundled-restore-"));
     const pluginStorageRoot = join(root, "plugins");
     const userConfigPath = join(root, "config.json");
@@ -1315,7 +1322,7 @@ describe("ZCode plugins", () => {
     }
   });
 
-  it("clears stale builtin suppression when an official CDN entry with the same id is installed", async () => {
+  it.skipIf(!!missingComponents("documents-plugin"))("clears stale builtin suppression when an official CDN entry with the same id is installed", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-cdn-suppression-"));
     const pluginStorageRoot = join(root, "plugins");
     const userConfigPath = join(root, "config.json");
@@ -1622,7 +1629,7 @@ describe("ZCode plugins", () => {
     }
   });
 
-  it("projects restore legacy sessions skills and commands only when enabled", async () => {
+  it.skipIf(!!missingComponents("restore-legacy-sessions-plugin"))("projects restore legacy sessions skills and commands only when enabled", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-restore-plugin-enabled-"));
     const configPath = join(root, "config.json");
     const pluginStorageRoot = join(root, "plugins");
@@ -1685,7 +1692,7 @@ describe("ZCode plugins", () => {
     }
   });
 
-  it("projects bundled iOS simulator skills, commands, and MCP when enabled", async () => {
+  it.skipIf(!!missingComponents("ios-simulator-plugin"))("projects bundled iOS simulator skills, commands, and MCP when enabled", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-plugins-enabled-"));
     const configPath = join(root, "config.json");
     const pluginStorageRoot = join(root, "plugins");
@@ -1766,7 +1773,7 @@ describe("ZCode plugins", () => {
     }
   });
 
-  it("projects bundled Android emulator skills, commands, and MCP when enabled", async () => {
+  it.skipIf(!!missingComponents("android-emulator-plugin"))("projects bundled Android emulator skills, commands, and MCP when enabled", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-plugins-android-enabled-"));
     const configPath = join(root, "config.json");
     const pluginStorageRoot = join(root, "plugins");
@@ -2367,7 +2374,7 @@ describe("ZCode plugins", () => {
     }
   });
 
-  it("keeps official marketplace projection when User declares a reserved id", async () => {
+  it.skipIf(missingPluginSet)("keeps official marketplace projection when User declares a reserved id", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-reserved-marketplace-"));
     const pluginStorageRoot = join(root, "plugins");
     const userConfigPath = join(root, "user-config.json");
@@ -2562,7 +2569,7 @@ describe("ZCode plugins", () => {
   // content-only official plugins (skill-creator) the same way the CLI subcommand
   // path does. Without forwarding the default-enabled set, `/skill skill-creator`
   // failed with "Skill not found" inside a session even though it was bundled.
-  it("default-enables skill-creator through the app-startup plugin discovery path", async () => {
+  itWithCreator("default-enables skill-creator through the app-startup plugin discovery path", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-bootstrap-startup-plugins-"));
     const pluginStorageRoot = join(root, "plugins");
 
