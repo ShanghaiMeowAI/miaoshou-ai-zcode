@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeAll, vi } from "vitest";
+import { describe, expect, it, beforeAll } from "vitest";
 import { Hono } from "hono";
 import { registerMiaoshouChatRoutes } from "./chat-stream-route.js";
 import { createTurnEventHub, dropTurnHub, getTurnHub, registerTurnHub } from "./chat-turn-hub.js";
@@ -91,7 +91,6 @@ describe("运行重连端点", () => {
           "x-user-id": "42",
           "x-user-role": "user",
         };
-        const t0 = Date.now();
         const chatPromise = app.request("/api/agent/chat", {
           method: "POST",
           headers,

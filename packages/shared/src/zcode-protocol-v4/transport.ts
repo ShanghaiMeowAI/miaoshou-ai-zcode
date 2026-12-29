@@ -879,7 +879,7 @@ export const v4AttachmentBeginParamsSchema = z
       .string()
       .min(1)
       .max(255)
-      .regex(/^[^\0\r\n]+$/),
+      .refine((name) => !name.includes("\0") && !/[\r\n]/u.test(name)),
     mime: z
       .string()
       .min(3)

@@ -67,9 +67,9 @@ export class BufferWriter implements IWriter {
 function readIntVQL(reader: IReader): number {
   let value = 0;
   for (let n = 0; ; n += 7) {
-    const next = reader.read(1);
-    value |= (next.buffer[0] & 0b01111111) << n;
-    if (!(next.buffer[0] & 0b10000000)) {
+    const next = reader.read(1).readUInt8(0);
+    value |= (next & 0b01111111) << n;
+    if (!(next & 0b10000000)) {
       return value;
     }
   }
@@ -93,11 +93,9 @@ function writeInt32VQL(writer: IWriter, value: number): void {
 
   const scratch = VSBuffer.alloc(len);
   for (let i = 0; value !== 0; i++) {
-    scratch.buffer[i] = value & 0b01111111;
+    const byte = value & 0b01111111;
     value = value >>> 7;
-    if (value > 0) {
-      scratch.buffer[i] |= 0b10000000;
-    }
+    scratch.writeUInt8(value > 0 ? byte | 0b10000000 : byte, i);
   }
   writer.write(scratch);
 }

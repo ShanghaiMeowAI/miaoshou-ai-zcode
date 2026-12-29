@@ -21,8 +21,8 @@
  *   可以调用远端的 channel 了！
  */
 
-import { Emitter, IDisposable, toDisposable } from "./foundation.js";
-import { ISocket } from "./protocol.js";
+import { Emitter, type IDisposable, toDisposable } from "./foundation.js";
+import type { ISocket } from "./protocol.js";
 import { PersistentProtocol } from "./persistent-protocol.js";
 import { IPCClient } from "./ipc.js";
 
@@ -301,12 +301,13 @@ export class RemoteAgentConnection implements IDisposable {
   }
 
   private async reconnect(resolved: ResolvedAuthority, attempt: number): Promise<void> {
-    if (attempt >= RECONNECT_DELAYS.length) {
+    const seconds = RECONNECT_DELAYS[attempt];
+    if (seconds === undefined) {
       this._onDidStateChange.fire({ type: "disconnected" });
       return;
     }
 
-    const delay = RECONNECT_DELAYS[attempt] * 1000;
+    const delay = seconds * 1000;
     await new Promise((r) => setTimeout(r, delay));
 
     try {

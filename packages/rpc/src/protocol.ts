@@ -9,7 +9,7 @@
  */
 
 import { VSBuffer } from "./buffer.js";
-import { Event, Emitter, IDisposable, DisposableStore } from "./foundation.js";
+import { Event, Emitter, type IDisposable, DisposableStore } from "./foundation.js";
 
 // ============================================================================
 // 核心传输接口
@@ -105,12 +105,15 @@ export class ChunkStream {
    * “整帧是否已经到齐”，确认足够后再真正消费。
    */
   peek(byteCount: number): VSBuffer | null {
-    if (this.totalLength < byteCount) {
+    // 空帧没有首分片，不能读取 chunks[0]。
+    if (byteCount === 0) return VSBuffer.alloc(0);
+    const first = this.chunks[0];
+    if (!first || this.totalLength < byteCount) {
       return null;
     }
 
-    if (this.chunks[0].byteLength >= byteCount) {
-      return this.chunks[0].slice(0, byteCount);
+    if (first.byteLength >= byteCount) {
+      return first.slice(0, byteCount);
     }
 
     const result = VSBuffer.alloc(byteCount);
@@ -139,19 +142,22 @@ export class ChunkStream {
 
   /** 读取 byteCount 字节，不够就返回 null */
   read(byteCount: number): VSBuffer | null {
-    if (this.totalLength < byteCount) {
+    // 空帧没有首分片，不能读取 chunks[0]。
+    if (byteCount === 0) return VSBuffer.alloc(0);
+    const first = this.chunks[0];
+    if (!first || this.totalLength < byteCount) {
       return null;
     }
 
-    if (this.chunks[0].byteLength === byteCount) {
-      const result = this.chunks.shift()!;
+    if (first.byteLength === byteCount) {
+      this.chunks.shift();
       this.totalLength -= byteCount;
-      return result;
+      return first;
     }
 
-    if (this.chunks[0].byteLength > byteCount) {
-      const result = this.chunks[0].slice(0, byteCount);
-      this.chunks[0] = this.chunks[0].slice(byteCount);
+    if (first.byteLength > byteCount) {
+      const result = first.slice(0, byteCount);
+      this.chunks[0] = first.slice(byteCount);
       this.totalLength -= byteCount;
       return result;
     }
@@ -161,6 +167,7 @@ export class ChunkStream {
     let offset = 0;
     while (offset < byteCount) {
       const chunk = this.chunks[0];
+      if (!chunk) throw new Error("分片长度与队列不一致");
       const needed = byteCount - offset;
       if (chunk.byteLength <= needed) {
         result.set(chunk, offset);

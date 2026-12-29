@@ -155,7 +155,9 @@ export class Emitter<T> implements IDisposable {
     if (this.disposed) {
       return;
     }
-    for (const listener of [...this.listeners]) {
+    // 本次分发使用快照。回调中的增删只影响下一次分发。
+    const snapshot = [...this.listeners];
+    for (const listener of snapshot) {
       listener(event);
     }
   }

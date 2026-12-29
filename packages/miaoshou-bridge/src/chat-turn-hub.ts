@@ -72,7 +72,9 @@ export function createTurnEventHub(): TurnEventHub {
       ) {
         finalDone = payload;
       }
-      for (const listener of [...listeners]) listener(payload);
+      // 发布期间的重连和退订只影响后续消息，保留当前观察者快照。
+      const snapshot = [...listeners];
+      for (const listener of snapshot) listener(payload);
     },
     subscribe(listener) {
       listeners.add(listener);
