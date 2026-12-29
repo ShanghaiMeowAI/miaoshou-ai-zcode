@@ -594,7 +594,6 @@ export function createZCodeTaskIndexSyncer(
   function applyTerminalTransition(
     target: ZCodeAgentSessionTarget,
     summary: SessionSummary,
-    options?: { captureRepoSnapshot?: boolean },
   ): void {
     emitTerminalAndReady(target, summary);
     const failed = summary.phase === "error";
@@ -624,11 +623,12 @@ export function createZCodeTaskIndexSyncer(
         // 终态读取完整 snapshot：v4 命令路径（createSession/sendText 走 v4/command）
         // 不经过 zcodeSessionService 的 op 驱动 snapshot 同步，行缺失/正文搜索/lastError
         // 全靠这里收敛；readSession(existing-only) 只读现有 runtime，不重新恢复 session。
-        void resyncTaskIndexRowFromAgent(target, failed ? "phase.error" : "phase.completed", {
-          // 修复原因：patch 已广播时不能让随后的 snapshot 回源再次制造完成提醒；
-          // 行缺失时则把同一 signal 交给回源结果，保证提醒既不丢也不重复。
-          ...(meta || !unreadSignal ? {} : { unreadSignal }),
-        });
+        // 已广播的 patch 不重复提醒；行缺失时由回源结果转发同一 signal。
+        void resyncTaskIndexRowFromAgent(
+          target,
+          failed ? "phase.error" : "phase.completed",
+          meta || !unreadSignal ? {} : { unreadSignal },
+        );
       })
       .catch((error) => {
         logger.warn(
@@ -682,11 +682,8 @@ export function createZCodeTaskIndexSyncer(
     const becameTerminal =
       previous !== undefined && !isTerminalPhase(previous.phase) && isTerminalPhase(next.phase);
     if (becameTerminal) {
-      applyTerminalTransition(target, next, {
-        // Bug 根因：deliveryKind 只描述传输方式，不能证明完成副作用已经执行。state.summaries
-        // 已提供 workspace 生命周期幂等边界；running -> terminal 的 recovery 必须补投。
-        captureRepoSnapshot: true,
-      });
+      // state.summaries 已负责去重，恢复过程中的 running -> terminal 也必须补投。
+      applyTerminalTransition(target, next);
       return;
     }
     if (becameVisibleTask) {

@@ -688,8 +688,11 @@ export function createZCodeAgentConnectionScope(
             for (const entry of owned.values()) {
               if (workspaceKey(entry.target) === key && entry.topic === topic) forget(entry);
             }
-            for (const group of [...pendingByOwnership.values()]) {
-              for (const pending of [...group]) {
+            // removePendingOwnership 会更新集合并移除空分组，先固定本次清理范围。
+            const groups = [...pendingByOwnership.values()];
+            for (const group of groups) {
+              const pendingItems = [...group];
+              for (const pending of pendingItems) {
                 if (workspaceKey(pending.target) !== key || pending.topic !== topic) continue;
                 pending.invalidatedByRuntimeRestart = true;
                 removePendingOwnership(pending);
