@@ -217,27 +217,31 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
     }
 
     // 注册时可能同步发出首帧并收到取消，先占位，避免返回后重新挂上已取消的监听。
-    const pending = toDisposable(() => {});
-    this.activeRequests.set(request.id, pending);
+    let listener: IDisposable | undefined;
+    let cancelled = false;
+    const subscription = toDisposable(() => {
+      cancelled = true;
+      listener?.dispose();
+    });
+    this.activeRequests.set(request.id, subscription);
     try {
-      const disposable = channel.listen(
+      listener = channel.listen(
         this.ctx,
         request.name,
         request.arg,
       )((data) => {
+        if (cancelled) return;
         this.sendResponse({
           id: request.id,
           data,
           type: ResponseType.EventFire,
         });
       });
-      if (this.activeRequests.get(request.id) === pending) {
-        this.activeRequests.set(request.id, disposable);
-      } else {
-        disposable.dispose();
-      }
+      if (cancelled) listener.dispose();
     } catch (error) {
-      if (this.activeRequests.get(request.id) === pending) this.activeRequests.delete(request.id);
+      if (cancelled) return;
+      subscription.dispose();
+      this.activeRequests.delete(request.id);
       // 已结束的终端等资源会拒绝迟到订阅；该拒绝属于本次请求，不能逃逸并退出整个 Host。
       // 独立失败帧不会被旧客户端当作业务事件，也不会建立无法释放的活动订阅。
       this.sendResponse({

@@ -176,7 +176,10 @@ for (const immediate of [false, true]) {
     server.registerChannel("echo", {
       listen: () => (listener) => {
         const subscription = source.event(listener);
-        if (immediate) source.fire("first");
+        if (immediate) {
+          source.fire("first");
+          source.fire("before listen returns");
+        }
         return subscription;
       },
     });
