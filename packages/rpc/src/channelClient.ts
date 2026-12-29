@@ -1,6 +1,6 @@
 import { VSBuffer } from "./buffer.js";
 import { CancellationToken, Event, Emitter, type IDisposable } from "./foundation.js";
-import { BufferReader, BufferWriter, deserialize, serialize } from "./serialization.js";
+import { BufferReader, BufferWriter, deserialize, readChannelHeader, serialize } from "./serialization.js";
 import type { IMessagePassingProtocol } from "./protocol.js";
 import {
   type IChannel,
@@ -224,7 +224,8 @@ export class ChannelClient implements IChannelClient, IDisposable {
     // 请求也会到这里。原来先解码消息体再判断类型，每条请求都被完整解码两次，大请求（例如数据同步的
     // 归档）白白多花一倍 CPU。修法：先读消息头，只解码属于本端的响应体。
     const reader = new BufferReader(message);
-    const header = deserialize(reader);
+    const header = readChannelHeader(reader);
+    if (!header) return;
     const type = header[0] as ResponseType;
 
     switch (type) {
@@ -235,13 +236,36 @@ export class ChannelClient implements IChannelClient, IDisposable {
       case ResponseType.PromiseError:
       case ResponseType.EventFire:
       case ResponseType.EventError:
-      case ResponseType.PromiseErrorObj:
-        this.onResponse({
-          type,
-          id: header[1],
-          data: deserialize(reader),
-        } as IRawResponse);
+      case ResponseType.PromiseErrorObj: {
+        const id = header[1];
+        if (!this.handlers.has(id)) return;
+        const promise = this.pendingRejections.has(id);
+        let data: unknown;
+        try {
+          const event = type === ResponseType.EventFire || type === ResponseType.EventError;
+          if (header.length !== 2 || event === promise) throw new RangeError();
+          const body = deserialize(reader);
+          if (type === ResponseType.PromiseError || type === ResponseType.EventError) {
+            if (
+              typeof body?.message !== "string" ||
+              typeof body.name !== "string" ||
+              (body.stack !== undefined &&
+                (!Array.isArray(body.stack) || !body.stack.every((line: unknown) => typeof line === "string")))
+            ) throw new RangeError();
+          }
+          data = body;
+        } catch {
+          // 仅结算本响应，复用正常错误路径清除等待者或订阅。业务回调异常不属于解码错误。
+          this.onResponse({
+            type: promise ? ResponseType.PromiseError : ResponseType.EventError,
+            id,
+            data: { name: "ProtocolError", message: "Invalid RPC response", stack: undefined },
+          });
+          return;
+        }
+        this.onResponse({ type, id, data } as IRawResponse);
         return;
+      }
     }
   }
 

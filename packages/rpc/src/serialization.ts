@@ -302,3 +302,14 @@ function base64ToBytes(base64: string): Uint8Array {
   }
   return bytes;
 }
+
+// 双向通道各读一次头。头损坏时无法安全归属请求，必须在当前外帧内停止，
+// 否则任一监听器抛错都会打断同一批后续消息的分发。
+export function readChannelHeader(reader: IReader): any[] | undefined {
+  try {
+    const header = deserialize(reader);
+    return Array.isArray(header) && Number.isSafeInteger(header[0]) ? header : undefined;
+  } catch {
+    return undefined;
+  }
+}

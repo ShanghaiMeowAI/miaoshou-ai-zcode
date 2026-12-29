@@ -1,6 +1,6 @@
 import { VSBuffer } from "./buffer.js";
 import { type IDisposable, CancellationTokenSource, toDisposable } from "./foundation.js";
-import { BufferReader, BufferWriter, deserialize, serialize } from "./serialization.js";
+import { BufferReader, BufferWriter, deserialize, readChannelHeader, serialize } from "./serialization.js";
 import type { IMessagePassingProtocol } from "./protocol.js";
 import {
   type IChannelServer,
@@ -70,13 +70,18 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
     // 修复原因：同一 protocol 上还有反向 ChannelClient，对方发来的响应也会到这里；原来先解码消息体
     // 再判断类型，每条响应都被完整解码两次。修法：先读消息头，只解码属于本端的请求体。
     const reader = new BufferReader(message);
-    const header = deserialize(reader);
+    const header = readChannelHeader(reader);
+    if (!header) return;
     const type = header[0] as RequestType;
+    if (!Number.isSafeInteger(header[1]) || header[1] < 0) return;
 
     if (type === RequestType.Promise || type === RequestType.EventListen) {
       // 只捕获解码失败。请求号已知时沿原通道报告错误，禁止派发截断参数。
       let arg: unknown;
       try {
+        if (header.length !== 4 || typeof header[2] !== "string" || typeof header[3] !== "string") {
+          throw new RangeError("Invalid RPC request header");
+        }
         arg = deserialize(reader);
       } catch {
         this.sendResponse({
