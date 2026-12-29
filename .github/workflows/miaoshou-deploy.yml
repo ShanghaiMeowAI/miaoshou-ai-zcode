@@ -36,6 +36,32 @@ jobs:
       - name: Test bridge
         run: pnpm --filter @miaoshou/bridge test
 
+  regression:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      VITEST_MAX_WORKERS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - name: Build workspace dependencies
+        run: |
+          pnpm --filter @zcode/model-option-map build
+          pnpm --filter @zcode/services exec tsc -b tsconfig.json
+      - name: Check RPC frames, storage startup and optional component diagnostics
+        run: node --test --test-concurrency=1 scripts/test/rpc-framing.test.mjs scripts/test/storage-startup.test.mjs scripts/test/optional-components.test.mjs
+      - name: Check CLI workflows, cancellation, login and packaging
+        run: pnpm --dir apps/zcode-cli test --concurrency=1 --continue --force
+      - name: Check built CLI version and public commands
+        run: node --test --test-concurrency=1 apps/zcode-cli/tests/cli.test.mjs
+
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: bridge
