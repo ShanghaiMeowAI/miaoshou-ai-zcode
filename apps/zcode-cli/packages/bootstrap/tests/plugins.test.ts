@@ -172,11 +172,12 @@ describe("ZCode plugins", () => {
     }
   });
 
-  it.skipIf(missingPluginSet)("keeps every bundled plugin package, manifest, and seed version aligned", async () => {
-    const packagesRoot = fileURLToPath(new URL("../../", import.meta.url));
-
-    for (const plugin of OFFICIAL_PLUGIN_DEFINITIONS) {
-      const packageRoot = join(packagesRoot, basename(plugin.rootCandidates[0] ?? ""));
+  // 每个包单独登记，缺失的同级目录不能遮住已安装包的错误。
+  for (const plugin of OFFICIAL_PLUGIN_DEFINITIONS) {
+    const packageName = basename(plugin.rootCandidates[0]!);
+    const packageRoot = join(fileURLToPath(new URL("../../", import.meta.url)), packageName);
+    const checkPlugin = it.skipIf(!!missingComponents(packageName));
+    checkPlugin(`keeps every bundled plugin package, manifest, and seed version aligned — ${plugin.name}`, async () => {
       const packageJson = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8")) as {
         version: string;
       };
@@ -199,14 +200,8 @@ describe("ZCode plugins", () => {
       for (const requiredSeedPath of plugin.requiredSeedPaths ?? []) {
         expect(existsSync(join(packageRoot, ...requiredSeedPath.split("/")))).toBe(true);
       }
-    }
-  });
-
-  it.skipIf(missingPluginSet)("declares the ui component type exactly for bundled plugins with UI surfaces", async () => {
-    const packagesRoot = fileURLToPath(new URL("../../", import.meta.url));
-
-    for (const plugin of OFFICIAL_PLUGIN_DEFINITIONS) {
-      const packageRoot = join(packagesRoot, basename(plugin.rootCandidates[0] ?? ""));
+    });
+    checkPlugin(`declares the ui component type exactly for bundled plugins with UI surfaces — ${plugin.name}`, async () => {
       const pluginManifest = JSON.parse(
         await readFile(join(packageRoot, ".zcode-plugin", "plugin.json"), "utf8"),
       ) as { ui?: { surfaces?: unknown[] } };
@@ -215,8 +210,8 @@ describe("ZCode plugins", () => {
         plugin.componentTypes?.includes("ui") ?? false,
         plugin.name,
       ).toBe((pluginManifest.ui?.surfaces?.length ?? 0) > 0);
-    }
-  });
+    });
+  }
 
   it("rejects an incomplete Browser Use filesystem or SEA seed", () => {
     const browserUse = OFFICIAL_PLUGIN_DEFINITIONS.find((plugin) => plugin.name === "browser-use");

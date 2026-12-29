@@ -1131,28 +1131,33 @@ describe("browser-client facade", () => {
     ).rejects.toThrow(/not found/i);
   });
 
-  itWithBrowser("rejects a cached browser object once the runtime binding is stale", async () => {
-    const { execute } = fakeExecute();
-    let stale = false;
-    const assertAvailable = () => {
-      if (stale) throw new Error("Browser runtime binding is stale after kernel reset");
-    };
-    const browsers = createFacade(execute, [IAB_INFO], {
-      assertAvailable,
-      documentationRoot: resolve(process.cwd(), "../browser-use-plugin/docs"),
+  for (const withDocs of [false, true]) {
+    const checkBinding = withDocs ? itWithBrowser : it;
+    checkBinding(`rejects a cached browser object once the runtime binding is stale (docs: ${withDocs})`, async () => {
+      const { execute } = fakeExecute();
+      let stale = false;
+      const assertAvailable = () => {
+        if (stale) throw new Error("Browser runtime binding is stale after kernel reset");
+      };
+      const browsers = createFacade(execute, [IAB_INFO], {
+        assertAvailable,
+        // 使用真实的内置文档回退路径，绑定失效检查不依赖插件安装。
+        documentationRoot: withDocs ? resolve(process.cwd(), "../browser-use-plugin/docs") : undefined,
+      });
+      const iab = await browsers.get("iab");
+
+      const original = await iab.documentation();
+      expect(original).toContain(withDocs ? "# Selected Browser" : "# Built-in Browser Automation API");
+      stale = true;
+
+      await expect(iab.documentation()).rejects.toThrow("stale");
+      await expect(iab.capabilities.list()).rejects.toThrow("stale");
+      await expect(iab.tabs.list()).rejects.toThrow("stale");
+
+      stale = false;
+      await expect(iab.documentation()).resolves.toBe(original);
     });
-    const iab = await browsers.get("iab");
-
-    await expect(iab.documentation()).resolves.toContain("# Selected Browser");
-    stale = true;
-
-    await expect(iab.documentation()).rejects.toThrow("stale");
-    await expect(iab.capabilities.list()).rejects.toThrow("stale");
-    await expect(iab.tabs.list()).rejects.toThrow("stale");
-
-    stale = false;
-    await expect(iab.documentation()).resolves.toContain("# Selected Browser");
-  });
+  }
 
   it("exposes the PlaywrightAPI wait path without inventing a root Tab alias", async () => {
     const { execute } = fakeExecute();

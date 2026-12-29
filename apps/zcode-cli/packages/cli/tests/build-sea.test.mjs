@@ -31,6 +31,7 @@ import {
 } from "../scripts/windows-authenticode.mjs";
 import {
   collectSeaOfficialPluginAssets,
+  collectSeaPluginAssets,
   officialSeaPlugins,
   seaOfficialPluginManifestAssetKey,
 } from "../scripts/sea-official-plugin-assets.mjs";
@@ -652,9 +653,11 @@ test("keeps the Browser Use SEA release at 0.5.1 with complete runtime assets", 
   );
 });
 
-test("keeps SEA official plugin versions aligned with package and plugin manifests", { skip: missingComponents(...officialSeaPlugins.map((plugin) => basename(plugin.rootPath))) }, async () => {
-  const root = join(import.meta.dirname, "../../..");
-  for (const plugin of officialSeaPlugins) {
+for (const plugin of officialSeaPlugins) {
+  test(`keeps SEA official plugin versions aligned with package and plugin manifests — ${plugin.name}`, {
+    skip: missingComponents(basename(plugin.rootPath)),
+  }, async () => {
+    const root = join(import.meta.dirname, "../../..");
     const packageJson = JSON.parse(
       await readFile(join(root, plugin.rootPath, "package.json"), "utf8"),
     );
@@ -675,8 +678,103 @@ test("keeps SEA official plugin versions aligned with package and plugin manifes
       },
       plugin.name,
     );
+  });
+}
+
+
+// 整包断言保留。混合安装也要让每个在场组件经过同一收集器与资源断言。
+const installed = officialSeaPlugins.filter((plugin) => !missingComponents(basename(plugin.rootPath)));
+if (installed.length !== officialSeaPlugins.length) {
+  for (const plugin of installed) {
+    test(`includes bundled official plugin assets — ${plugin.name}`, async (t) => {
+      const stagingDirectory = await mkdtemp(join(tmpdir(), "zcode-sea-single-"));
+      t.after(() => rm(stagingDirectory, { force: true, recursive: true }));
+      const { manifest } = await collectSeaPluginAssets([plugin], {
+        root: join(import.meta.dirname, "../../.."),
+        stagingDirectory,
+      });
+      assert.deepEqual(manifest.plugins.map((entry) => entry.name), [plugin.name]);
+      checkPluginFiles(manifest.plugins[0]);
+    });
   }
-});
+}
+
+function checkPluginFiles(entry) {
+  const paths = new Set(entry.files.map((file) => file.path));
+  assert.equal(entry.marketplace, "zcode-plugins-official");
+  assert.equal(paths.has(".zcode-plugin/plugin.json"), true);
+  switch (entry.name) {
+    case "node-repl-host":
+      assert.equal(paths.has("dist/mcp/server.js"), true);
+      break;
+    case "ios-simulator":
+      assert.equal(paths.has("commands/ios-dev.md"), true);
+      assert.equal(paths.has("skills/ios-dev/SKILL.md"), true);
+      assert.equal(paths.has("src/mcp/server.ts"), false);
+      break;
+    case "android-emulator":
+      assert.equal(paths.has("commands/android-dev.md"), true);
+      assert.equal(paths.has("skills/android-dev/SKILL.md"), true);
+      assert.equal(paths.has("skills/android-dev/scripts/setup-windows.ps1"), false);
+      assert.equal(paths.has("src/mcp/server.ts"), false);
+      break;
+    case "browser-use":
+      assert.equal(paths.has("skills/control-browser/SKILL.md"), true);
+      assert.equal(paths.has("skills/web-gui-tester/SKILL.md"), true);
+      assert.equal(paths.has("docs/api.json"), true);
+      assert.equal(paths.has("docs/documents.json"), true);
+      assert.equal(paths.has("docs/overview.md"), true);
+      assert.equal(paths.has("docs/workflow.md"), true);
+      assert.equal(paths.has("dist/mcp/server.js"), false);
+      assert.equal(paths.has("scripts/browser-client.mjs"), true);
+      assert.equal(paths.has("scripts/computer-use-client.mjs"), false);
+      assert.equal(paths.has("docs/computer-use.md"), false);
+      break;
+    case "restore-legacy-sessions":
+      assert.equal(paths.has("commands/restore-legacy-sessions.md"), true);
+      assert.equal(paths.has("skills/restore-legacy-sessions/SKILL.md"), true);
+      assert.equal(paths.has("skills/restore-legacy-sessions/scripts/scan-legacy-sessions.mjs"), true);
+      assert.equal(paths.has("skills/restore-legacy-sessions/scripts/restore-conversation.mjs"), true);
+      assert.equal(paths.has("dist/mcp/server.js"), false);
+      break;
+    case "skill-creator":
+      assert.equal(paths.has("skills/skill-creator/SKILL.md"), true);
+      break;
+    case "zcode-guide":
+      assert.equal(paths.has("skills/zcode-configuration-guide/SKILL.md"), true);
+      assert.equal(paths.has("skills/diagnosing-mcp/SKILL.md"), true);
+      assert.equal(paths.has("skills/diagnosing-skills/SKILL.md"), true);
+      assert.equal(paths.has("skills/diagnosing-commands/SKILL.md"), true);
+      assert.equal(paths.has("skills/diagnosing-hooks/SKILL.md"), true);
+      assert.equal(paths.has("skills/diagnosing-plugins/SKILL.md"), true);
+      assert.equal(paths.has("commands/workflow.md"), false);
+      assert.equal(paths.has("skills/dynamic-workflows/SKILL.md"), false);
+      break;
+    case "documents":
+      assert.equal(paths.has("skills/docx/SKILL.md"), true);
+      assert.equal(paths.has("skills/docx-viewer/SKILL.md"), true);
+      break;
+    case "pdf":
+      assert.equal(paths.has("skills/pdf/SKILL.md"), true);
+      assert.equal(paths.has("skills/pdf/scripts/pdf.py"), true);
+      break;
+    case "presentations":
+      assert.equal(paths.has("skills/pptx/SKILL.md"), true);
+      break;
+    case "spreadsheets":
+      assert.equal(paths.has("skills/xlsx/SKILL.md"), true);
+      assert.equal(paths.has("skills/xlsx/xlsx.py"), true);
+      break;
+  }
+  if (["documents", "pdf", "presentations", "spreadsheets"].includes(entry.name)) {
+    assert.equal(paths.has("agents/visual-judge.md"), true);
+    assert.equal(paths.has("skills/pptx/scripts/general_judge.py"), false);
+    assert.equal(
+      [...paths].some((path) => /(?:^|\/)(?:\.venv|__pycache__|\.DS_Store)(?:\/|$)/u.test(path)),
+      false,
+    );
+  }
+}
 
 test("includes bundled official plugin assets", { skip: missingComponents(...officialSeaPlugins.map((plugin) => basename(plugin.rootPath))) }, async () => {
   const directory = await mkdtemp(join(tmpdir(), "zcode-sea-plugin-assets-"));
@@ -687,109 +785,21 @@ test("includes bundled official plugin assets", { skip: missingComponents(...off
       root,
       stagingDirectory: directory,
     });
-    const iosPlugin = manifest.plugins.find((item) => item.name === "ios-simulator");
-    const androidPlugin = manifest.plugins.find((item) => item.name === "android-emulator");
-    const browserUsePlugin = manifest.plugins.find((item) => item.name === "browser-use");
-    const documentPlugin = manifest.plugins.find((item) => item.name === "documents");
-    const restorePlugin = manifest.plugins.find((item) => item.name === "restore-legacy-sessions");
-    const skillCreatorPlugin = manifest.plugins.find((item) => item.name === "skill-creator");
-    const zcodeGuidePlugin = manifest.plugins.find((item) => item.name === "zcode-guide");
-    const iosPaths = new Set(iosPlugin?.files.map((file) => file.path));
-    const androidPaths = new Set(androidPlugin?.files.map((file) => file.path));
-    const browserUsePaths = new Set(browserUsePlugin?.files.map((file) => file.path));
-    const documentPaths = new Set(
-      manifest.plugins
-        .filter((plugin) =>
-          ["documents", "pdf", "presentations", "spreadsheets"].includes(plugin.name),
-        )
-        .flatMap((plugin) => plugin.files.map((file) => file.path)),
-    );
-    const restorePaths = new Set(restorePlugin?.files.map((file) => file.path));
-    const skillCreatorPaths = new Set(skillCreatorPlugin?.files.map((file) => file.path));
-    const zcodeGuidePaths = new Set(zcodeGuidePlugin?.files.map((file) => file.path));
-
     assert.equal(typeof assets[seaOfficialPluginManifestAssetKey], "string");
-    assert.equal(iosPlugin?.marketplace, "zcode-plugins-official");
-    assert.equal(androidPlugin?.marketplace, "zcode-plugins-official");
-    assert.equal(browserUsePlugin?.marketplace, "zcode-plugins-official");
-    assert.equal(documentPlugin?.marketplace, "zcode-plugins-official");
-    assert.equal(restorePlugin?.marketplace, "zcode-plugins-official");
-    assert.equal(skillCreatorPlugin?.marketplace, "zcode-plugins-official");
-    assert.equal(zcodeGuidePlugin?.marketplace, "zcode-plugins-official");
-    // superpowers 已从内置 SEA 清单移除，断言它不再出现在 manifest 里。
-    assert.equal(
-      manifest.plugins.some((item) => item.name === "superpowers"),
-      false,
-    );
-    assert.equal(iosPaths.has(".zcode-plugin/plugin.json"), true);
-    assert.equal(iosPaths.has("commands/ios-dev.md"), true);
-    assert.equal(iosPaths.has("skills/ios-dev/SKILL.md"), true);
-    assert.equal(iosPaths.has("src/mcp/server.ts"), false);
-    assert.equal(androidPaths.has(".zcode-plugin/plugin.json"), true);
-    assert.equal(androidPaths.has("commands/android-dev.md"), true);
-    assert.equal(androidPaths.has("skills/android-dev/SKILL.md"), true);
-    assert.equal(androidPaths.has("skills/android-dev/scripts/setup-windows.ps1"), false);
-    assert.equal(androidPaths.has("src/mcp/server.ts"), false);
-    assert.equal(browserUsePaths.has(".zcode-plugin/plugin.json"), true);
-    assert.equal(browserUsePaths.has("skills/control-browser/SKILL.md"), true);
-    assert.equal(browserUsePaths.has("skills/web-gui-tester/SKILL.md"), true);
-    assert.equal(browserUsePaths.has("docs/api.json"), true);
-    assert.equal(browserUsePaths.has("docs/documents.json"), true);
-    assert.equal(browserUsePaths.has("docs/overview.md"), true);
-    assert.equal(browserUsePaths.has("docs/workflow.md"), true);
-    // 宿主产物已搬到独立的 node-repl-host seed 单元；browser-use 不再携带它。
-    assert.equal(browserUsePaths.has("dist/mcp/server.js"), false);
-    const hostPlugin = manifest.plugins.find((item) => item.name === "node-repl-host");
-    assert.ok(hostPlugin, "the shared node_repl host must be embedded");
-    assert.equal(
-      new Set(hostPlugin.files.map((file) => file.path)).has("dist/mcp/server.js"),
-      true,
-    );
-    assert.equal(browserUsePaths.has("scripts/browser-client.mjs"), true);
-    // CUA 的 client 只有一份，属于 computer-use 插件；browser-use 不再镜像它。
-    assert.equal(browserUsePaths.has("scripts/computer-use-client.mjs"), false);
-    // CUA 的文档同理：唯一那份属于 computer-use 插件。
-    assert.equal(browserUsePaths.has("docs/computer-use.md"), false);
-    assert.equal(documentPaths.has(".zcode-plugin/plugin.json"), true);
-    assert.equal(documentPaths.has("skills/docx/SKILL.md"), true);
-    assert.equal(documentPaths.has("skills/docx-viewer/SKILL.md"), true);
-    assert.equal(documentPaths.has("skills/pdf/SKILL.md"), true);
-    assert.equal(documentPaths.has("skills/pdf/scripts/pdf.py"), true);
-    assert.equal(documentPaths.has("skills/pptx/SKILL.md"), true);
-    assert.equal(documentPaths.has("agents/visual-judge.md"), true);
-    assert.equal(documentPaths.has("skills/pptx/scripts/general_judge.py"), false);
-    assert.equal(documentPaths.has("skills/xlsx/SKILL.md"), true);
-    assert.equal(documentPaths.has("skills/xlsx/xlsx.py"), true);
-    assert.equal(
-      [...documentPaths].some((path) =>
-        /(?:^|\/)(?:\.venv|__pycache__|\.DS_Store)(?:\/|$)/u.test(path),
-      ),
-      false,
-    );
-    assert.equal(restorePaths.has(".zcode-plugin/plugin.json"), true);
-    assert.equal(restorePaths.has("commands/restore-legacy-sessions.md"), true);
-    assert.equal(restorePaths.has("skills/restore-legacy-sessions/SKILL.md"), true);
-    assert.equal(
-      restorePaths.has("skills/restore-legacy-sessions/scripts/scan-legacy-sessions.mjs"),
-      true,
-    );
-    assert.equal(
-      restorePaths.has("skills/restore-legacy-sessions/scripts/restore-conversation.mjs"),
-      true,
-    );
-    assert.equal(restorePaths.has("dist/mcp/server.js"), false);
-    assert.equal(skillCreatorPaths.has(".zcode-plugin/plugin.json"), true);
-    assert.equal(skillCreatorPaths.has("skills/skill-creator/SKILL.md"), true);
-    assert.equal(zcodeGuidePaths.has(".zcode-plugin/plugin.json"), true);
-    assert.equal(zcodeGuidePaths.has("skills/zcode-configuration-guide/SKILL.md"), true);
-    assert.equal(zcodeGuidePaths.has("skills/diagnosing-mcp/SKILL.md"), true);
-    assert.equal(zcodeGuidePaths.has("skills/diagnosing-skills/SKILL.md"), true);
-    assert.equal(zcodeGuidePaths.has("skills/diagnosing-commands/SKILL.md"), true);
-    assert.equal(zcodeGuidePaths.has("skills/diagnosing-hooks/SKILL.md"), true);
-    assert.equal(zcodeGuidePaths.has("skills/diagnosing-plugins/SKILL.md"), true);
-    // 0.3.0：/workflow 与 dynamic-workflows 不再随 zcode-guide 发布（见 bundled skill pack 用例）。
-    assert.equal(zcodeGuidePaths.has("commands/workflow.md"), false);
-    assert.equal(zcodeGuidePaths.has("skills/dynamic-workflows/SKILL.md"), false);
+    assert.equal(manifest.plugins.some((item) => item.name === "superpowers"), false);
+    assert.equal(manifest.plugins.some((item) => item.name === "document-skills"), false);
+    for (const name of [
+      "ios-simulator", "android-emulator", "browser-use", "documents", "pdf", "presentations",
+      "spreadsheets", "restore-legacy-sessions", "skill-creator", "zcode-guide",
+      "node-repl-host", "plugin-creator",
+    ]) {
+      assert.ok(manifest.plugins.some((entry) => entry.name === name), name);
+    }
+    for (const definition of officialSeaPlugins) {
+      const entry = manifest.plugins.find((item) => item.name === definition.name);
+      assert.ok(entry, definition.name);
+      checkPluginFiles(entry);
+    }
   } finally {
     await rm(directory, {
       force: true,
