@@ -73,25 +73,25 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
     const header = deserialize(reader);
     const type = header[0] as RequestType;
 
+    if (type === RequestType.Promise || type === RequestType.EventListen) {
+      // 只捕获解码失败。请求号已知时沿原通道报告错误，禁止派发截断参数。
+      let arg: unknown;
+      try {
+        arg = deserialize(reader);
+      } catch {
+        this.sendResponse({
+          type: type === RequestType.Promise ? ResponseType.PromiseError : ResponseType.EventError,
+          id: header[1],
+          data: { name: "ProtocolError", message: "Invalid RPC request body", stack: undefined },
+        });
+        return;
+      }
+      const request = { id: header[1], channelName: header[2], name: header[3], arg };
+      if (type === RequestType.Promise) this.onPromise({ type, ...request });
+      else this.onEventListen({ type, ...request });
+      return;
+    }
     switch (type) {
-      case RequestType.Promise:
-        this.onPromise({
-          type,
-          id: header[1],
-          channelName: header[2],
-          name: header[3],
-          arg: deserialize(reader),
-        });
-        return;
-      case RequestType.EventListen:
-        this.onEventListen({
-          type,
-          id: header[1],
-          channelName: header[2],
-          name: header[3],
-          arg: deserialize(reader),
-        });
-        return;
       case RequestType.PromiseCancel:
       case RequestType.EventDispose:
         this.disposeActiveRequest(header[1]);
