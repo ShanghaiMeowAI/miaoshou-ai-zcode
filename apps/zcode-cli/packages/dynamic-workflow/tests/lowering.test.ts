@@ -1,3 +1,5 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,12 +61,30 @@ const SNAPSHOT_FIXTURES: { base: string; dir: string }[] = [
   { base: "user-defined-ask", dir: graphsDir },
 ];
 
+async function checkSnapshot(code: string, path: string) {
+  // Vitest 会归一期望文件的 CRLF，先核对原始 UTF-8 字节，防止换行漂移。
+  expect(Buffer.from(code, "utf8")).toEqual(readFileSync(path));
+  await expect(code).toMatchFileSnapshot(path);
+}
+
 describe("lowering snapshots", () => {
+  it("Z03 detects line-ending-only drift", async () => {
+    const { code } = assertLowered(readFileSync(join(loweringDir, "log-only.ts"), "utf8"));
+    expect(code).toContain("\n");
+    const dir = await mkdtemp(join(tmpdir(), "lowering-"));
+    try {
+      const path = join(dir, "crlf.js.snap");
+      await writeFile(path, code.replaceAll("\n", "\r\n"));
+      await expect(checkSnapshot(code, path)).rejects.toThrow();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
   for (const { base, dir } of SNAPSHOT_FIXTURES) {
     it(base, async () => {
       const source = readFileSync(join(dir, `${base}.ts`), "utf8");
       const { code } = assertLowered(source);
-      await expect(code).toMatchFileSnapshot(join(loweringDir, "expected", `${base}.js.snap`));
+      await checkSnapshot(code, join(loweringDir, "expected", `${base}.js.snap`));
     });
   }
 });
