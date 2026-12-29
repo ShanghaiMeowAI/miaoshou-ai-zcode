@@ -42,7 +42,8 @@ export async function prepareTasksIndexStorage(
   report("checking");
   await mkdir(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
-  let failure: unknown;
+  // 即使抛出的是 null 或 false，也要区分「已经失败」与「没有异常」。
+  let failure: { error: unknown } | undefined;
   let migration: DatabaseMigrationFacts | undefined;
   try {
     db.exec("PRAGMA busy_timeout = 25");
@@ -82,7 +83,7 @@ export async function prepareTasksIndexStorage(
     // COMMIT 已成功，先发布事实；后续 close 失败不能把已提交误报为未提交。
     report("maintaining", migration);
   } catch (error) {
-    failure = error;
+    failure = { error };
     // 失败事实随原异常交给 Worker，不倒退发布 checking/migrating，也不覆盖首因。
     if (migration && error && typeof error === "object") {
       try {
@@ -91,38 +92,34 @@ export async function prepareTasksIndexStorage(
         /* 不可扩展异常仍保留原错误。 */
       }
     }
-    throw error;
-  } finally {
-    try {
-      db.close();
-    } catch (error) {
-      if (!failure) throw error;
-    }
   }
-  markTasksStorageMigrated(path);
-  const repos = [
-    new TaskIndexRepo(settings, undefined, path, LOCK_WAIT_MS),
-    new AutomationRepo(path, LOCK_WAIT_MS),
-    new OffPeakTaskRepo(path, LOCK_WAIT_MS),
-  ];
-  let preparationFailure: unknown;
   try {
+    db.close();
+  } catch (error) {
+    failure ??= { error };
+  }
+  if (failure) throw failure.error;
+  markTasksStorageMigrated(path);
+
+  const repos: (TaskIndexRepo | AutomationRepo | OffPeakTaskRepo)[] = [];
+  try {
+    repos.push(new TaskIndexRepo(settings, undefined, path, LOCK_WAIT_MS));
+    repos.push(new AutomationRepo(path, LOCK_WAIT_MS));
+    repos.push(new OffPeakTaskRepo(path, LOCK_WAIT_MS));
     // 这些是原本就在初始化时执行的修复，不创建新的迁移或改变已有事务边界。
     for (const repo of repos) await repo.ensureReady();
   } catch (error) {
-    preparationFailure = error;
-    throw error;
-  } finally {
-    let closeFailure: unknown;
-    for (const repo of repos) {
-      try {
-        repo.close({ throwOnError: true });
-      } catch (error) {
-        closeFailure ??= error;
-      }
-    }
-    if (!preparationFailure && closeFailure) throw closeFailure;
+    failure = { error };
   }
+  // 构造、准备或关闭任一仓库失败，都继续释放已创建的仓库并保留首个异常。
+  for (const repo of repos) {
+    try {
+      repo.close({ throwOnError: true });
+    } catch (error) {
+      failure ??= { error };
+    }
+  }
+  if (failure) throw failure.error;
   markTasksStoragePrepared(path);
   report("ready", migration);
 }
