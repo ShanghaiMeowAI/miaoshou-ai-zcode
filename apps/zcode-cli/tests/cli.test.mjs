@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 
@@ -107,4 +107,41 @@ test("R5 missing documents cannot hide a browser manifest version mismatch", asy
       );
     });
   }
+});
+
+// 3B-07：在隔离工作区跑实际的部分安装检查，不能只验证收集器支持严格模式。
+test("3B-07 partial SEA installs reject missing browser recording documentation", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "partial-sea-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const workspace = join(dir, "apps/zcode-cli");
+  const command = join(workspace, "packages/cli/tests/build-sea.test.mjs");
+  await mkdir(dirname(command), { recursive: true });
+  await mkdir(join(workspace, "tests"));
+  await copyFile(join(cliPackage, "tests/build-sea.test.mjs"), command);
+  await copyFile(join(root, "tests/optional-components.mjs"), join(workspace, "tests/optional-components.mjs"));
+  await symlink(resolve(root, "../../node_modules"), join(dir, "node_modules"), "junction");
+  await symlink(resolve(root, "../../scripts"), join(dir, "scripts"), "junction");
+  await symlink(join(cliPackage, "scripts"), join(workspace, "packages/cli/scripts"), "junction");
+  const browser = join(workspace, "packages/browser-use-plugin");
+  for (const path of [
+    ".zcode-plugin/plugin.json", "scripts/browser-client.mjs", "docs/api.json",
+    "docs/documents.json", "docs/overview.md", "docs/workflow.md",
+    "skills/control-browser/SKILL.md", "skills/web-gui-tester/SKILL.md",
+  ]) {
+    await mkdir(dirname(join(browser, path)), { recursive: true });
+    await writeFile(join(browser, path), "{}");
+  }
+  const childEnv = { ...process.env };
+  delete childEnv.NODE_TEST_CONTEXT;
+  const run = () => execFileAsync(process.execPath, [
+    "--test", "--test-reporter=tap",
+    "--test-name-pattern=includes bundled official plugin assets — browser-use", command,
+  ], { env: childEnv, timeout: 60000 });
+  await assert.rejects(run(), (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.stdout + error.stderr, /Missing browser-use runtime asset .*recording\.md/);
+    return true;
+  });
+  await writeFile(join(browser, "docs/recording.md"), "Recording");
+  assert.match((await run()).stdout, /# pass 1\b/);
 });

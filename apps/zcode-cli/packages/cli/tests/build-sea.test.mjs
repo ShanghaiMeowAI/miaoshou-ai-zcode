@@ -690,6 +690,8 @@ if (installed.length !== officialSeaPlugins.length) {
       const stagingDirectory = await mkdtemp(join(tmpdir(), "zcode-sea-single-"));
       t.after(() => rm(stagingDirectory, { force: true, recursive: true }));
       const { manifest } = await collectSeaPluginAssets([plugin], {
+        // 部分安装也要逐件验证运行时文件，不能因其他插件缺失而漏掉录屏文档等必需资产。
+        requireRuntime: true,
         root: join(import.meta.dirname, "../../.."),
         stagingDirectory,
       });
@@ -724,6 +726,7 @@ function checkPluginFiles(entry) {
       assert.equal(paths.has("docs/api.json"), true);
       assert.equal(paths.has("docs/documents.json"), true);
       assert.equal(paths.has("docs/overview.md"), true);
+      assert.equal(paths.has("docs/recording.md"), true);
       assert.equal(paths.has("docs/workflow.md"), true);
       assert.equal(paths.has("dist/mcp/server.js"), false);
       assert.equal(paths.has("scripts/browser-client.mjs"), true);
