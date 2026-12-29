@@ -3,7 +3,7 @@ import { missingComponents } from "../../../tests/optional-components.mjs";
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, statSync } from "node:fs";
 import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -479,13 +479,11 @@ function linuxTuiPrerequisite() {
   const native = opentuiNativePackageForTarget("linux-x64");
   const fromTui = createRequire(new URL("../../tui/package.json", import.meta.url));
   const fromCore = createRequire(fromTui.resolve("@mbears/opentui-core"));
-  try {
-    fromCore.resolve(native);
-    return false;
-  } catch (error) {
-    if (error.code !== "MODULE_NOT_FOUND") throw error;
-    return `Cross-target SEA assets require ${native} on ${process.platform}-${process.arch}`;
+  // 目标包只有 ESM 导出。检查包目录，已安装时交给 SEA 自己解析并校验资产。
+  for (const base of fromCore.resolve.paths(native) ?? []) {
+    if (statSync(join(base, native), { throwIfNoEntry: false })) return false;
   }
+  return `Cross-target SEA assets require ${native} on ${process.platform}-${process.arch}`;
 }
 
 test("includes TUI workspace runtime package assets", { skip: linuxTuiPrerequisite() }, async () => {

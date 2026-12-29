@@ -2,8 +2,8 @@ import { missingComponents } from "../../../tests/optional-components.mjs";
 import { describe, expect, it, vi } from "vitest";
 vi.mock("electron", () => ({ webContents: { getAllWebContents: () => [] } }));
 const missingDesktop = !!missingComponents("../../../packages/desktop");
-const managerModule = "../../../../../packages/desktop/src/main/browserView/browserGuestManager.js";
-const bridgeModule = "../../../../../packages/desktop/src/host/browserControlMainBridge.js";
+const managerModule = new URL("../../../../../packages/desktop/src/main/browserView/browserGuestManager.ts", import.meta.url).href;
+const bridgeModule = new URL("../../../../../packages/desktop/src/host/browserControlMainBridge.ts", import.meta.url).href;
 const { BrowserGuestManager } = missingDesktop ? {} : await import(/* @vite-ignore */ managerModule);
 
 function setup() {

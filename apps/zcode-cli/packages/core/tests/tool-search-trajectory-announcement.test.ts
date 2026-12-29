@@ -8,7 +8,7 @@ import { buildToolSearchAnnouncement } from "../src/tool/search/exposure.js";
 import { wrapSystemReminderForSource } from "../src/system-reminder/source.js";
 import { createTestRuntimeModel } from "./test-runtime-model.js";
 const missingTrajectory = !!missingComponents("../tools/prompt-trajectory");
-const trajectoryModule = "../../../tools/prompt-trajectory/src/model-io.js";
+const trajectoryModule = new URL("../../../tools/prompt-trajectory/src/model-io.ts", import.meta.url).href;
 const { deriveTrajectoriesFromModelIoEntries } = missingTrajectory
   ? {}
   : await import(/* @vite-ignore */ trajectoryModule);
