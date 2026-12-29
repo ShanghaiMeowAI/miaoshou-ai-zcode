@@ -105,6 +105,8 @@ export class ChunkStream {
    * “整帧是否已经到齐”，确认足够后再真正消费。
    */
   peek(byteCount: number): VSBuffer | null {
+    // 非法长度参与 slice/减法会破坏缓冲区计数，预览和消费必须同验。
+    if (!Number.isSafeInteger(byteCount) || byteCount < 0) throw new RangeError("Invalid byte count");
     // 空帧没有首分片，不能读取 chunks[0]。
     if (byteCount === 0) return VSBuffer.alloc(0);
     const first = this.chunks[0];
@@ -142,6 +144,8 @@ export class ChunkStream {
 
   /** 读取 byteCount 字节，不够就返回 null */
   read(byteCount: number): VSBuffer | null {
+    // 非法长度参与 slice/减法会破坏缓冲区计数，预览和消费必须同验。
+    if (!Number.isSafeInteger(byteCount) || byteCount < 0) throw new RangeError("Invalid byte count");
     // 空帧没有首分片，不能读取 chunks[0]。
     if (byteCount === 0) return VSBuffer.alloc(0);
     const first = this.chunks[0];

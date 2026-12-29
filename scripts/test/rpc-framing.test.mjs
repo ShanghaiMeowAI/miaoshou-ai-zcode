@@ -54,3 +54,18 @@ test("Z01 refuses incomplete calls and subscriptions, then dispatches the next f
     server.dispose();
   }
 });
+
+test("Z02 invalid stream lengths never consume bytes or change accounting", async () => {
+  const { ChunkStream } = await load("protocol");
+  const stream = new ChunkStream();
+  stream.acceptChunk(bytes([1, 2]));
+  for (const method of ["read", "peek", "skip"]) {
+    for (const length of [-1, 0.5, NaN, Infinity, 2 ** 53]) {
+      assert.throws(() => stream[method](length), RangeError);
+      assert.equal(stream.byteLength, 2);
+    }
+  }
+  assert.equal(stream.read(0).byteLength, 0);
+  assert.equal(stream.read(3), null);
+  assert.deepEqual([...stream.read(2).buffer], [1, 2]);
+});

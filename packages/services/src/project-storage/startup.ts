@@ -58,7 +58,8 @@ export async function prepareTasksIndexStorage(
           else operation();
           return;
         } catch (error) {
-          const code = (error as { errcode?: number }).errcode;
+          // 非 SQLite 异常也可能是 null/undefined，读属性不能覆盖原始失败。
+          const code = (error as { errcode?: number } | null | undefined)?.errcode;
           if (typeof code !== "number" || (code & 0xff) !== 5) throw error;
           if (Date.now() >= deadline)
             throw Object.assign(new Error("Task storage lock wait expired", { cause: error }), {
