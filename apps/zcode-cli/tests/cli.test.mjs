@@ -9,7 +9,8 @@ const execFileAsync = promisify(execFile);
 const root = resolve(import.meta.dirname, "..");
 const cliPackage = resolve(root, "packages/cli");
 const cli = resolve(cliPackage, "dist/zcode.cjs");
-const packageJson = JSON.parse(await readFile(resolve(cliPackage, "package.json"), "utf8"));
+// 构建器从 CLI 工作区读取发布版本，子包版本仅用于工作区依赖。
+const packageJson = JSON.parse(await readFile(resolve(root, "package.json"), "utf8"));
 
 const runCli = async (args) =>
   execFileAsync(process.execPath, [cli, ...args]);
