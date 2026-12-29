@@ -142,3 +142,55 @@ test("R4 a corrupt event terminates its subscription without losing sibling even
   assert.deepEqual(events, ["good"]);
   assert.equal(log.mock.calls[0].arguments[1].name, "ProtocolError");
 });
+
+for (const immediate of [false, true]) {
+  test(`3B-06 corrupt event releases the remote subscription (immediate=${immediate})`, (t) => {
+    const incoming = new Emitter();
+    const outgoing = new Emitter();
+    const source = new Emitter({ onDidRemoveLastListener: () => closed++ });
+    const requests = [];
+    const events = [];
+    const log = t.mock.method(console, "error", () => {});
+    let closed = 0;
+    let sent = 0;
+    const client = new ChannelClient({
+      onMessage: incoming.event,
+      send(frame) {
+        requests.push(deserialize(new BufferReader(frame)).slice(0, 2));
+        outgoing.fire(frame);
+      },
+    });
+    const server = new ChannelServer({
+      onMessage: outgoing.event,
+      send(frame) {
+        const [type] = deserialize(new BufferReader(frame));
+        if (type === 204 && ++sent === 1) frame = frame.slice(0, frame.byteLength - 1);
+        incoming.fire(frame);
+      },
+    }, "ctx");
+    t.after(() => {
+      client.dispose();
+      server.dispose();
+      source.dispose();
+    });
+    server.registerChannel("echo", {
+      listen: () => (listener) => {
+        const subscription = source.event(listener);
+        if (immediate) source.fire("first");
+        return subscription;
+      },
+    });
+    const sub = client.getChannel("echo").listen("data")((value) => events.push(value));
+    if (!immediate) source.fire("first");
+    assert.equal(log.mock.calls.length, 1);
+    assert.equal(log.mock.calls[0].arguments[1].name, "ProtocolError");
+    assert.equal(closed, 1);
+    source.fire("second");
+    sub.dispose();
+    sub.dispose();
+    assert.equal(sent, 1);
+    assert.deepEqual(events, []);
+    assert.deepEqual(requests, [[102, 0], [103, 0]]);
+    assert.equal(closed, 1);
+  });
+}

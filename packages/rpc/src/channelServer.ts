@@ -216,6 +216,9 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
       return;
     }
 
+    // 注册时可能同步发出首帧并收到取消，先占位，避免返回后重新挂上已取消的监听。
+    const pending = toDisposable(() => {});
+    this.activeRequests.set(request.id, pending);
     try {
       const disposable = channel.listen(
         this.ctx,
@@ -228,8 +231,13 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
           type: ResponseType.EventFire,
         });
       });
-      this.activeRequests.set(request.id, disposable);
+      if (this.activeRequests.get(request.id) === pending) {
+        this.activeRequests.set(request.id, disposable);
+      } else {
+        disposable.dispose();
+      }
     } catch (error) {
+      if (this.activeRequests.get(request.id) === pending) this.activeRequests.delete(request.id);
       // 已结束的终端等资源会拒绝迟到订阅；该拒绝属于本次请求，不能逃逸并退出整个 Host。
       // 独立失败帧不会被旧客户端当作业务事件，也不会建立无法释放的活动订阅。
       this.sendResponse({

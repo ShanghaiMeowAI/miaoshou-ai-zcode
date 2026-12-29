@@ -164,9 +164,10 @@ export class ChannelClient implements IChannelClient, IDisposable {
         }
       },
       onDidRemoveLastListener: () => {
+        // 解码失败已经终结订阅，调用方稍后释放旧监听器时不能再发一次取消。
+        if (!this.handlers.delete(id)) return;
         this.activeRequests.delete(emitter);
         this.sendCancelOrDispose(RequestType.EventDispose, id);
-        this.handlers.delete(id);
       },
     });
 
@@ -261,6 +262,8 @@ export class ChannelClient implements IChannelClient, IDisposable {
             id,
             data: { name: "ProtocolError", message: "Invalid RPC response", stack: undefined },
           });
+          // 本地解码失败时对端仍在发事件。先移除处理器，再取消，避免同步回送迟到帧。
+          if (!promise) this.sendCancelOrDispose(RequestType.EventDispose, id);
           return;
         }
         this.onResponse({ type, id, data } as IRawResponse);
