@@ -472,3 +472,7 @@ pnpm --filter @zcode/rpc demo:basic    # 基础 RPC
 pnpm --filter @zcode/rpc demo:proxy    # ProxyChannel
 pnpm --filter @zcode/rpc demo:remote   # 远程连接
 ```
+
+### 帧读取边界
+
+ChunkStream 独占分片队列。接收分片 → 预览完整帧 → 消费帧。对空队列读取或预览 0 字节返回空缓冲区，正长度不足时返回 null，均不消费队列。VSBuffer 的整数字段按当前视图边界读取，越界抛出 RangeError。正常帧的大端字节序和变长整数编码保持不变。

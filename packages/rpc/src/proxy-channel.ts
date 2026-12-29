@@ -27,8 +27,8 @@
  * - toService: 利用 ES6 Proxy 拦截属性访问，自动分派到 call/listen
  */
 
-import { Event, Emitter, IDisposable, DisposableStore } from "./foundation.js";
-import { IChannel, IServerChannel } from "./channels.js";
+import { Event, Emitter, type IDisposable, DisposableStore } from "./foundation.js";
+import type { IChannel, IServerChannel } from "./channels.js";
 
 // ============================================================================
 // ProxyChannel
@@ -45,7 +45,7 @@ export namespace ProxyChannel {
    */
   export function fromService<TContext>(
     service: unknown,
-    disposables?: DisposableStore,
+    _disposables?: DisposableStore,
   ): IServerChannel<TContext> {
     const handler = service as { [key: string]: unknown };
 

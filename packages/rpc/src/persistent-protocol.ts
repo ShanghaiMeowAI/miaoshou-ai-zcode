@@ -222,8 +222,11 @@ export class PersistentProtocol implements IMessagePassingProtocol, ConnectionFl
 
   /** 根据对方的 ACK 号清除已确认的消息 */
   private processAck(ack: number): void {
-    while (this.outgoingUnackMsg.length > 0 && this.outgoingUnackMsg[0].msg.id <= ack) {
-      const entry = this.outgoingUnackMsg.shift()!;
+    // 只移除队首已确认的消息，空队列没有可读取的序号。
+    while (this.outgoingUnackMsg.length > 0) {
+      const entry = this.outgoingUnackMsg[0];
+      if (!entry || entry.msg.id > ack) break;
+      this.outgoingUnackMsg.shift();
       this.unackBytes -= entry.msg.data.byteLength;
     }
     // 饱和后回落到低水位 → onDrained（边沿触发）。

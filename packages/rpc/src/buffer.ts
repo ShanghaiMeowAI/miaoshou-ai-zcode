@@ -62,7 +62,10 @@ export class VSBuffer {
   }
 
   readUInt8(offset: number): number {
-    return this.buffer[offset];
+    // 短帧必须明确失败，不能把不存在的字节当成零。
+    const byte = this.buffer[offset];
+    if (byte === undefined) throw new RangeError("字节偏移超出缓冲区");
+    return byte;
   }
 
   writeUInt8(value: number, offset: number): void {
@@ -71,10 +74,10 @@ export class VSBuffer {
 
   readUInt32BE(offset: number): number {
     return (
-      ((this.buffer[offset] << 24) |
-        (this.buffer[offset + 1] << 16) |
-        (this.buffer[offset + 2] << 8) |
-        this.buffer[offset + 3]) >>>
+      ((this.readUInt8(offset) << 24) |
+        (this.readUInt8(offset + 1) << 16) |
+        (this.readUInt8(offset + 2) << 8) |
+        this.readUInt8(offset + 3)) >>>
       0
     );
   }
