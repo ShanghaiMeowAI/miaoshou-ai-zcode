@@ -149,10 +149,16 @@ export class ChannelClient implements IChannelClient, IDisposable {
   }
 
   private requestEvent(channelName: string, name: string, arg?: any): Event<any> {
-    const id = this.lastRequestId++;
+    // 同一 Event 可在退订后复用。每轮监听单独分配请求号，避免迟到帧进入新订阅。
+    let activeId: number | undefined;
     const emitter = new Emitter<any>({
       onWillAddFirstListener: () => {
+        if (this.isDisposed) return;
+        const id = this.lastRequestId++;
+        activeId = id;
         const doRequest = () => {
+          if (this.isDisposed || activeId !== id) return;
+          this.handlers.set(id, handleEvent);
           this.activeRequests.add(emitter);
           this.sendRequest(RequestType.EventListen, id, channelName, name, arg);
         };
@@ -164,19 +170,22 @@ export class ChannelClient implements IChannelClient, IDisposable {
         }
       },
       onDidRemoveLastListener: () => {
-        // 解码失败已经终结订阅，调用方稍后释放旧监听器时不能再发一次取消。
-        if (!this.handlers.delete(id)) return;
+        const id = activeId;
+        activeId = undefined;
+        // 尚未发出或已因协议错误终结的订阅，无需再次发送取消。
+        if (id === undefined || !this.handlers.delete(id)) return;
         this.activeRequests.delete(emitter);
         this.sendCancelOrDispose(RequestType.EventDispose, id);
       },
     });
 
-    this.handlers.set(id, (response) => {
+    const handleEvent: IHandler = (response) => {
       if (response.type === ResponseType.EventFire) {
         emitter.fire(response.data);
       } else if (response.type === ResponseType.EventError) {
         // 订阅失败必须结束其监听器，不能把错误对象写入终端等正常事件流，也不能继续保留旧请求。
-        this.handlers.delete(id);
+        activeId = undefined;
+        this.handlers.delete(response.id);
         this.activeRequests.delete(emitter);
         emitter.dispose();
         const error = new Error(response.data.message);
@@ -184,7 +193,7 @@ export class ChannelClient implements IChannelClient, IDisposable {
         if (response.data.stack) error.stack = response.data.stack.join("\n");
         console.error(`RPC event subscription failed: ${channelName}.${name}`, error);
       }
-    });
+    };
 
     return emitter.event;
   }

@@ -194,3 +194,51 @@ for (const immediate of [false, true]) {
     assert.equal(closed, 1);
   });
 }
+
+test("3B-06 reusing an event after normal disposal gives each subscription its own lifetime", (t) => {
+  const incoming = new Emitter();
+  const outgoing = new Emitter();
+  const source = new Emitter();
+  const requests = [];
+  const events = [];
+  const client = new ChannelClient({
+    onMessage: incoming.event,
+    send(frame) {
+      requests.push(deserialize(new BufferReader(frame)).slice(0, 2));
+      outgoing.fire(frame);
+    },
+  });
+  const server = new ChannelServer({ onMessage: outgoing.event, send: (frame) => incoming.fire(frame) }, "ctx");
+  t.after(() => {
+    client.dispose();
+    server.dispose();
+    source.dispose();
+  });
+  server.registerChannel("echo", { listen: () => source.event });
+  const event = client.getChannel("echo").listen("data");
+  for (const value of ["first", "second"]) {
+    const sub = event((data) => events.push(data));
+    source.fire(value);
+    sub.dispose();
+    source.fire("late");
+  }
+  assert.deepEqual(requests, [[102, 0], [103, 0], [102, 1], [103, 1]]);
+  assert.deepEqual(events, ["first", "second"]);
+});
+
+test("3B-06 disposal before initialization never starts a remote listener", async (t) => {
+  const source = new Emitter();
+  const requests = [];
+  const client = new ChannelClient({
+    onMessage: source.event,
+    send(frame) { requests.push(deserialize(new BufferReader(frame)).slice(0, 2)); },
+  });
+  t.after(() => client.dispose());
+  const event = client.getChannel("echo").listen("data");
+  event(() => {}).dispose();
+  const writer = new BufferWriter();
+  serialize(writer, [200]);
+  source.fire(writer.buffer);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(requests, []);
+});
