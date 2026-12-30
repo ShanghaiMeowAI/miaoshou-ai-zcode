@@ -355,3 +355,25 @@ test("4B-04 cancellation before registration clears the call and its timeout", a
   assert.equal(log.mock.calls.length, 0);
   assert.deepEqual(rpc.responses, [[200]]);
 });
+
+for (const sibling of [false, true]) {
+  test(`timed-out calls stay settled after registration (sibling=${sibling})`, async (t) => {
+    t.mock.method(console, "error", () => {});
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const rpc = lateChannel(t);
+    const expired = rpc.channel.call("expired");
+    t.mock.timers.tick(500);
+    const live = sibling ? rpc.channel.call("live") : undefined;
+    t.mock.timers.tick(500);
+    await assert.rejects(expired, /timed out/);
+    assert.deepEqual(rpc.responses, [[200], [202, 0]]);
+
+    const registered = rpc.register();
+    t.mock.timers.tick(1);
+    await registered;
+    t.mock.timers.tick(1000);
+    if (live) assert.equal(await live, 0);
+    assert.equal(rpc.counts.calls, sibling ? 1 : 0);
+    assert.deepEqual(rpc.responses, sibling ? [[200], [202, 0], [201, 1]] : [[200], [202, 0]]);
+  });
+}

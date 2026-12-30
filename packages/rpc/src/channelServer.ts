@@ -273,6 +273,8 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
         return;
       }
 
+      // 超时已结算，先按请求号出队并清理活动记录，避免晚注册时重复执行。
+      this.disposeActiveRequest(request.id);
       this.sendResponse({
         id: request.id,
         data: {
