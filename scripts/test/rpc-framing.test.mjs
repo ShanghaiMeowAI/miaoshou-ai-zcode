@@ -245,3 +245,113 @@ test("3B-06 disposal before initialization never starts a remote listener", asyn
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(requests, []);
 });
+
+function lateChannel(t) {
+  const incoming = new Emitter();
+  const outgoing = new Emitter();
+  const requests = [];
+  const responses = [];
+  const listeners = new Set();
+  const counts = { opened: 0, closed: 0, calls: 0 };
+  let lastDispose;
+  const client = new ChannelClient({
+    onMessage: incoming.event,
+    send(frame) {
+      const header = deserialize(new BufferReader(frame)).slice(0, 2);
+      requests.push(header);
+      if (header[0] === 103) lastDispose = frame;
+      outgoing.fire(frame);
+    },
+  });
+  const server = new ChannelServer({
+    onMessage: outgoing.event,
+    send(frame) {
+      responses.push(deserialize(new BufferReader(frame)));
+      incoming.fire(frame);
+    },
+  }, "ctx");
+  t.after(() => {
+    client.dispose();
+    server.dispose();
+    incoming.dispose();
+    outgoing.dispose();
+  });
+  const register = async (onOpen) => {
+    server.registerChannel("late", {
+      call: async () => counts.calls++,
+      listen: () => (listener) => {
+        counts.opened++;
+        listeners.add(listener);
+        onOpen?.();
+        return { dispose() { counts.closed++; listeners.delete(listener); } };
+      },
+    });
+    // 与 registerChannel 的异步派发按入队顺序执行。
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  return {
+    channel: client.getChannel("late"), requests, responses, listeners, counts, register,
+    repeatDispose: () => outgoing.fire(lastDispose),
+    emit: (value) => { for (const listener of listeners) listener(value); },
+  };
+}
+
+for (const rejoin of [false, true]) {
+  test(`4B-04 cancelling before registration never opens the old listener (rejoin=${rejoin})`, async (t) => {
+    const rpc = lateChannel(t);
+    assert.deepEqual(rpc.responses, [[200]]);
+    const event = rpc.channel.listen("data");
+    const seen = [];
+    const first = event((value) => seen.push(value));
+    first.dispose();
+    first.dispose();
+    assert.deepEqual(rpc.requests, [[102, 0], [103, 0]]);
+    const next = rejoin ? event((value) => seen.push(value)) : undefined;
+    if (rejoin) rpc.repeatDispose();
+    await rpc.register();
+    rpc.emit("first");
+    rpc.emit("second");
+    assert.equal(rpc.counts.opened, rejoin ? 1 : 0);
+    assert.equal(rpc.counts.closed, 0);
+    assert.equal(rpc.listeners.size, rejoin ? 1 : 0);
+    assert.deepEqual(rpc.responses, rejoin ? [[200], [204, 1], [204, 1]] : [[200]]);
+    assert.deepEqual(seen, rejoin ? ["first", "second"] : []);
+    next?.dispose();
+    assert.equal(rpc.counts.closed, rejoin ? 1 : 0);
+    assert.equal(rpc.listeners.size, 0);
+  });
+}
+
+test("4B-04 cancellation during dispatch removes only the pending sibling", async (t) => {
+  const rpc = lateChannel(t);
+  const first = rpc.channel.listen("first")(() => {});
+  const second = rpc.channel.listen("second")(() => {});
+  const third = rpc.channel.listen("third")(() => {});
+  await rpc.register(() => second.dispose());
+  rpc.emit("value");
+  assert.deepEqual(rpc.responses, [[200], [204, 0], [204, 2]]);
+  assert.equal(rpc.counts.opened, 2);
+  first.dispose();
+  third.dispose();
+  assert.equal(rpc.listeners.size, 0);
+});
+
+test("4B-04 cancellation before registration clears the call and its timeout", async (t) => {
+  const { CancellationTokenSource } = await load("foundation");
+  const token = new CancellationTokenSource();
+  t.after(() => token.dispose());
+  const log = t.mock.method(console, "error", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const rpc = lateChannel(t);
+  const call = rpc.channel.call("work", undefined, token.token);
+  token.cancel();
+  await assert.rejects(call, /Cancelled/);
+  assert.deepEqual(rpc.requests, [[100, 0], [101, 0]]);
+  t.mock.timers.tick(1001);
+  const registered = rpc.register();
+  t.mock.timers.tick(1);
+  await registered;
+  assert.equal(rpc.counts.calls, 0);
+  assert.equal(log.mock.calls.length, 0);
+  assert.deepEqual(rpc.responses, [[200]]);
+});

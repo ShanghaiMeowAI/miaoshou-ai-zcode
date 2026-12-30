@@ -10,13 +10,20 @@ import {
   ResponseType,
 } from "./channels.shared.js";
 
+type ChannelRequest<T extends RequestType.Promise | RequestType.EventListen> = {
+  type: T;
+  id: number;
+  channelName: string;
+  name: string;
+  arg: unknown;
+};
+
+type PendingRequest = ChannelRequest<RequestType.Promise> | ChannelRequest<RequestType.EventListen>;
+
 export class ChannelServer<TContext = string> implements IChannelServer<TContext>, IDisposable {
   private channels = new Map<string, IServerChannel<TContext>>();
   private activeRequests = new Map<number, IDisposable>();
-  private pendingRequests = new Map<
-    string,
-    { request: any; timer: ReturnType<typeof setTimeout> }[]
-  >();
+  private pendingRequests = new Map<string, Map<number, PendingRequest>>();
   private protocolListener: IDisposable | null;
 
   constructor(
@@ -104,13 +111,7 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
     }
   }
 
-  private onPromise(request: {
-    type: RequestType.Promise;
-    id: number;
-    channelName: string;
-    name: string;
-    arg: any;
-  }): void {
+  private onPromise(request: ChannelRequest<RequestType.Promise>): void {
     const channel = this.channels.get(request.channelName);
     if (!channel) {
       this.collectPendingRequest(request);
@@ -203,13 +204,7 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
       });
   }
 
-  private onEventListen(request: {
-    type: RequestType.EventListen;
-    id: number;
-    channelName: string;
-    name: string;
-    arg: any;
-  }): void {
+  private onEventListen(request: ChannelRequest<RequestType.EventListen>): void {
     const channel = this.channels.get(request.channelName);
     if (!channel) {
       this.collectPendingRequest(request);
@@ -265,9 +260,10 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
     this.activeRequests.delete(id);
   }
 
-  private collectPendingRequest(request: any): void {
-    const pendingRequests = this.pendingRequests.get(request.channelName) ?? [];
-    if (pendingRequests.length === 0) {
+  private collectPendingRequest(request: PendingRequest): void {
+    const pendingRequests =
+      this.pendingRequests.get(request.channelName) ?? new Map<number, PendingRequest>();
+    if (pendingRequests.size === 0) {
       this.pendingRequests.set(request.channelName, pendingRequests);
     }
 
@@ -288,7 +284,16 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
       });
     }, this.timeoutDelay);
 
-    pendingRequests.push({ request, timer });
+    // 频道注册前也可能收到 101/103。用同一请求号管理排队和活动阶段的取消。
+    pendingRequests.set(request.id, request);
+    this.activeRequests.set(
+      request.id,
+      toDisposable(() => {
+        clearTimeout(timer);
+        pendingRequests.delete(request.id);
+        if (!pendingRequests.size) this.pendingRequests.delete(request.channelName);
+      }),
+    );
   }
 
   private flushPendingRequests(channelName: string): void {
@@ -297,8 +302,9 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
       return;
     }
 
-    for (const { request, timer } of requests) {
-      clearTimeout(timer);
+    // 逐项出队，保留同步回调取消后续请求的机会。Map 迭代会跳过已删除的项。
+    for (const request of requests.values()) {
+      this.disposeActiveRequest(request.id);
       switch (request.type) {
         case RequestType.Promise:
           this.onPromise(request);
@@ -308,7 +314,6 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
           break;
       }
     }
-    this.pendingRequests.delete(channelName);
   }
 
   dispose(): void {
