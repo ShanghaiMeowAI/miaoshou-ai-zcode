@@ -1,3 +1,4 @@
+import { missingComponents } from "../../../tests/optional-components.mjs";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -138,6 +139,8 @@ const CUA_DEFINITION = OFFICIAL_PLUGIN_DEFINITIONS.find(({ name }) => name === "
 if (!CUA_DEFINITION) throw new Error("computer-use official plugin definition is missing");
 const CUA_CACHE_SUFFIX = join(OFFICIAL_CACHE_ROOT, CUA_DEFINITION.name, CUA_DEFINITION.version);
 
+const itWithBrowser = it.skipIf(!!missingComponents("browser-use-plugin"));
+
 describe("bundled official plugin cache resilience", () => {
   const cleanups: string[] = [];
   const originalEntrypoint = process.argv[1];
@@ -158,7 +161,7 @@ describe("bundled official plugin cache resilience", () => {
     await Promise.all(cleanups.splice(0).map((root) => rm(root, { force: true, recursive: true })));
   });
 
-  it("degrades a persistent transient seed failure when the target is absent", async () => {
+  itWithBrowser("degrades a persistent transient seed failure when the target is absent", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     const logger = createLogger();
     faults.promoteTargetSuffix = BROWSER_CACHE_SUFFIX;
@@ -179,7 +182,7 @@ describe("bundled official plugin cache resilience", () => {
     );
   });
 
-  it("keeps degraded cache diagnostics through the ordinary plugin resolver", async () => {
+  itWithBrowser("keeps degraded cache diagnostics through the ordinary plugin resolver", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     const logger = createLogger();
     faults.promoteTargetSuffix = BROWSER_CACHE_SUFFIX;
@@ -203,7 +206,7 @@ describe("bundled official plugin cache resilience", () => {
     );
   });
 
-  it("keeps a stale but usable target when promotion fails", async () => {
+  itWithBrowser("keeps a stale but usable target when promotion fails", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     resolveOfficialPluginRoots({ storageRoot });
     const browserRoot = join(storageRoot, BROWSER_CACHE_SUFFIX);
@@ -227,7 +230,7 @@ describe("bundled official plugin cache resilience", () => {
     );
   });
 
-  it("falls back to a previous usable version when the new target cannot be promoted", async () => {
+  itWithBrowser("falls back to a previous usable version when the new target cannot be promoted", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     expect(resolveOfficialPluginRoots({ storageRoot })).toEqual([]);
     const currentRoot = join(storageRoot, BROWSER_CACHE_SUFFIX);
@@ -240,7 +243,7 @@ describe("bundled official plugin cache resilience", () => {
     expect(roots).toContain(staleRoot);
   });
 
-  it("degrades an incomplete seed source to a usable previous version instead of failing startup", async () => {
+  it.skipIf(!!missingComponents("browser-use-plugin", "skill-creator-plugin"))("degrades an incomplete seed source to a usable previous version instead of failing startup", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     expect(resolveOfficialPluginRoots({ storageRoot })).toEqual([]);
     const currentRoot = join(storageRoot, BROWSER_CACHE_SUFFIX);
@@ -289,7 +292,7 @@ describe("bundled official plugin cache resilience", () => {
     );
   });
 
-  it("keeps session bootstrap alive when an incomplete seed source has no usable fallback cache", async () => {
+  it.skipIf(!!missingComponents("documents-plugin"))("keeps session bootstrap alive when an incomplete seed source has no usable fallback cache", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     // 全新安装：storageRoot 从未 seed 过，也没有任何旧版本缓存可回退。
     const entrypointRoot = join(storageRoot, "fresh-install-entrypoint");
@@ -341,7 +344,7 @@ describe("bundled official plugin cache resilience", () => {
     );
   });
 
-  it("degrades a held seed lock to a usable previous version instead of failing startup", async () => {
+  itWithBrowser("degrades a held seed lock to a usable previous version instead of failing startup", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     expect(resolveOfficialPluginRoots({ storageRoot })).toEqual([]);
     const currentRoot = join(storageRoot, BROWSER_CACHE_SUFFIX);
@@ -375,7 +378,7 @@ describe("bundled official plugin cache resilience", () => {
     );
   });
 
-  it("shares one seed lock wait budget across all plugins", async () => {
+  it.skipIf(!!missingComponents("browser-use-plugin", "skill-creator-plugin"))("shares one seed lock wait budget across all plugins", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     expect(resolveOfficialPluginRoots({ storageRoot })).toEqual([]);
     for (const cacheSuffix of [BROWSER_CACHE_SUFFIX, SKILL_CREATOR_CACHE_SUFFIX]) {
@@ -399,7 +402,7 @@ describe("bundled official plugin cache resilience", () => {
     expect(secondBudgetMs).toBeLessThan(firstBudgetMs as number);
   });
 
-  it("keeps an intact current cache discoverable when the seed lock times out", async () => {
+  itWithBrowser("keeps an intact current cache discoverable when the seed lock times out", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     expect(resolveOfficialPluginRoots({ storageRoot })).toEqual([]);
     // 当前版本目录保持完整（不 rename 成旧版本），只把锁交给「另一个存活进程」。
@@ -441,7 +444,7 @@ describe("bundled official plugin cache resilience", () => {
     ).toEqual([]);
   });
 
-  it("does not mix an old zcode-cua cache with the current consumer contract", async () => {
+  it.skipIf(!!missingComponents("zcode-cua-plugin"))("does not mix an old zcode-cua cache with the current consumer contract", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     resolveOfficialPluginRoots({ storageRoot });
     const currentRoot = join(storageRoot, CUA_CACHE_SUFFIX);
@@ -454,7 +457,7 @@ describe("bundled official plugin cache resilience", () => {
     expect(roots).not.toContain(staleRoot);
   });
 
-  it("continues when another process moves the target after the existence check", async () => {
+  itWithBrowser("continues when another process moves the target after the existence check", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     resolveOfficialPluginRoots({ storageRoot });
     const browserRoot = join(storageRoot, BROWSER_CACHE_SUFFIX);
@@ -471,7 +474,7 @@ describe("bundled official plugin cache resilience", () => {
     await expectNoSeedBackups(browserRoot);
   });
 
-  it("replaces an overlay lower-layer target when moving it to backup returns EXDEV", async () => {
+  itWithBrowser("replaces an overlay lower-layer target when moving it to backup returns EXDEV", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     resolveOfficialPluginRoots({ storageRoot });
     const browserRoot = join(storageRoot, BROWSER_CACHE_SUFFIX);
@@ -502,7 +505,7 @@ describe("bundled official plugin cache resilience", () => {
     );
   });
 
-  it("degrades a persistent EXDEV promotion to a usable previous version", async () => {
+  itWithBrowser("degrades a persistent EXDEV promotion to a usable previous version", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     expect(resolveOfficialPluginRoots({ storageRoot })).toEqual([]);
     const currentRoot = join(storageRoot, BROWSER_CACHE_SUFFIX);
@@ -528,7 +531,7 @@ describe("bundled official plugin cache resilience", () => {
     );
   });
 
-  it("drops the seed marker before deleting an EXDEV target so an interrupted delete reseeds", async () => {
+  itWithBrowser("drops the seed marker before deleting an EXDEV target so an interrupted delete reseeds", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     resolveOfficialPluginRoots({ storageRoot });
     const browserRoot = join(storageRoot, BROWSER_CACHE_SUFFIX);
@@ -552,7 +555,7 @@ describe("bundled official plugin cache resilience", () => {
     await expectNoSeedBackups(browserRoot);
   });
 
-  it("converges when another process completes the current seed during promotion", async () => {
+  itWithBrowser("converges when another process completes the current seed during promotion", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     resolveOfficialPluginRoots({ storageRoot });
     const browserRoot = join(storageRoot, BROWSER_CACHE_SUFFIX);
@@ -567,7 +570,7 @@ describe("bundled official plugin cache resilience", () => {
     await expectNoSeedBackups(browserRoot);
   });
 
-  it("does not restore a fixed backup that may belong to an active replacement", async () => {
+  itWithBrowser("does not restore a fixed backup that may belong to an active replacement", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     resolveOfficialPluginRoots({ storageRoot });
     const browserRoot = join(storageRoot, BROWSER_CACHE_SUFFIX);
@@ -581,7 +584,7 @@ describe("bundled official plugin cache resilience", () => {
     await expectNoSeedBackups(browserRoot);
   });
 
-  it("keeps a current target usable when only runtime manifest refresh is locked", async () => {
+  it.skipIf(!!missingComponents("android-emulator-plugin"))("keeps a current target usable when only runtime manifest refresh is locked", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     resolveOfficialPluginRoots({ storageRoot });
     const logger = createLogger();
@@ -601,7 +604,7 @@ describe("bundled official plugin cache resilience", () => {
     );
   });
 
-  it("keeps a concurrent winner when runtime manifest temporary file disappears", async () => {
+  it.skipIf(!!missingComponents("android-emulator-plugin"))("keeps a concurrent winner when runtime manifest temporary file disappears", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     resolveOfficialPluginRoots({ storageRoot });
     const logger = createLogger();
@@ -622,7 +625,7 @@ describe("bundled official plugin cache resilience", () => {
     );
   });
 
-  it("preserves suppressed plugin catalog/cache without attempting a Windows-locked deletion", async () => {
+  it.skipIf(!!missingComponents("skill-creator-plugin"))("preserves suppressed plugin catalog/cache without attempting a Windows-locked deletion", async () => {
     const storageRoot = await createStorageRoot(cleanups);
     resolveOfficialPluginRoots({ storageRoot });
     const logger = createLogger();

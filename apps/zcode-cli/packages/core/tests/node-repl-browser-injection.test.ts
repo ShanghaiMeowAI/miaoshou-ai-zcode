@@ -1,3 +1,4 @@
+import { missingComponents } from "../../../tests/optional-components.mjs";
 import { describe, expect, it, vi } from "vitest";
 import { jsToolEntry, disposeNodeReplSession } from "../src/tool/handlers/node-repl.js";
 import type { ToolExecutionContext } from "../src/tool/types.js";
@@ -50,7 +51,7 @@ function ctx(sessionId: string, port?: BrowserControlPort): ToolExecutionContext
 }
 
 describe("node_repl browser injection", () => {
-  it("injects browser.documentation and agent.documentation.get as separate surfaces", async () => {
+  it.skipIf(!!missingComponents("browser-use-plugin"))("injects browser.documentation and agent.documentation.get as separate surfaces", async () => {
     const port = browserPort(
       vi.fn(async (): Promise<BrowserCommandResult> => ({ ok: true, elapsedMs: 1 })),
     );

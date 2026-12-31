@@ -1,3 +1,4 @@
+import { missingComponents } from "../../../tests/optional-components.mjs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +24,7 @@ const logger = {
   error() {},
 } as unknown as Logger;
 
+const withoutVisualize = !!missingComponents("visualize-plugin");
 describe("visualize protocol-only skill discovery", () => {
   let root: string;
   let env: NodeJS.ProcessEnv;
@@ -36,7 +38,7 @@ describe("visualize protocol-only skill discovery", () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  it.each([undefined, false, true])(
+  it.skipIf(withoutVisualize).each([undefined, false, true])(
     "list and inspect agree with includeVisualize=%s",
     async (includeVisualize) => {
       const options = { env, includeVisualize, skipUserConfig: true, workingDirectory: root };
@@ -57,7 +59,7 @@ describe("visualize protocol-only skill discovery", () => {
     },
   );
 
-  it.each([undefined, false, true])(
+  it.skipIf(withoutVisualize).each([undefined, false, true])(
     "startup and workflow child agree with includeVisualize=%s",
     async (includeVisualize) => {
       const configResult = createConfig({ env, skipUserConfig: true, workingDirectory: root });
@@ -122,7 +124,7 @@ describe("visualize protocol-only skill discovery", () => {
     );
   });
 
-  it("opts protocol apps in and keeps their draft catalog consistent", async () => {
+  it.skipIf(withoutVisualize)("opts protocol apps in and keeps their draft catalog consistent", async () => {
     const createZCodeApp = vi.fn(() => ({}) as ZCodeApp);
     const context = {
       deps: { createZCodeApp, env },

@@ -38,3 +38,5 @@ Host 项目组织态的持久化升级。调用者持有 app SQLite 连接，CLI
 显式本地打开目录使用 saveProject 的 reuseExistingRoot 选项：仅接受无 ID、无编辑字段的单 root 请求。目录异步校验与 normalize 后，由同一 Host 写事务复用包含该 root 的未删除项目或创建单 root 项目；主要目录匹配优先，其后按 position、ID 稳定选择。复用不改项目元数据，不恢复已删除项目。普通保存、全局新任务和远程入口不启用此选项。
 
 创建命令的 ID 分配属于 Host：`session_creation_commands` 以 workspace*key/client_id/command_id 为唯一键，与任务预留在同一写事务提交；首次缺省分配 `sess*${randomUUID()}`，重试只读原映射。显式 ID 冲突、映射对应任务已彻底删除均拒绝，不重新分配。无映射的旧请求仅查询原 3.16 哈希 ID，命中则保留旧 task 行并登记映射。0009 只新建映射表，不重写历史任务；命令执行与 ACK 仍由 CLI 裁决。
+
+启动探锁只重试 SQLite BUSY。其他异常（包括 null 和 undefined）保留首因 → 关闭已取得资源 → 拒绝启动，不发布 ready。清理失败不能替换已有首因。

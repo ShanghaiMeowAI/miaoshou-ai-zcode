@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { HttpClientPort, HttpClientResponse, SessionEvent } from "@zcode/contracts";
@@ -62,7 +62,11 @@ function response(data: unknown, status = 200): HttpClientResponse {
 }
 async function fixture(t: TestContext, providerId: "zai" | "bigmodel" = "bigmodel") {
   const dir = await mkdtemp(join(tmpdir(), "zcode-login-test-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  // node:test 的 after 按注册顺序执行。先注册的 rm 原先会抢在 handler 和
+  // Registry 退出前删目录，与尚在收尾的配置 I/O 竞争。按资源获取的逆序等待。
+  const resources = new AsyncDisposableStack();
+  resources.defer(() => rm(dir, { recursive: true, force: true }));
+  t.after(() => resources.disposeAsync());
   const personalFile = join(dir, "provider_config.json");
   const personal = new NodePersonalProviderConfigRepository({
     filePath: personalFile,
@@ -84,6 +88,7 @@ async function fixture(t: TestContext, providerId: "zai" | "bigmodel" = "bigmode
   const sleeps: number[] = [];
   const requests: Parameters<HttpClientPort["request"]>[0][] = [];
   const f = {
+    resources,
     env,
     store,
     sleeps,
@@ -148,7 +153,7 @@ for (const providerId of ["zai", "bigmodel"] as const) {
     const runtime = await startProcessProviderRegistryRuntime(f.env, {
       standalone: { credentialStore: f.store },
     });
-    t.after(() => runtime.dispose());
+    f.resources.defer(() => runtime.dispose());
     const configured = await resolveStandaloneCodingPlanProvider(providerId, f.env);
     assert.equal(runtime.runtime.registryService.getProvider(configured.providerId), undefined);
     let attempts = 0;
@@ -337,6 +342,8 @@ test(
     const runtime = await startProcessProviderRegistryRuntime(f.env, {
       standalone: { credentialStore: f.store },
     });
+    // 初始化失败时 handler 可能尚未取得 runtime；dispose 本身幂等。
+    f.resources.defer(() => runtime.dispose());
     let authorize!: () => void;
     const authorization = new Promise<void>((resolve) => {
       authorize = resolve;
@@ -378,7 +385,11 @@ test(
       createCliModeState(),
       "test",
     );
-    t.after(() => handler.close?.());
+    f.resources.defer(async () => {
+      await handler.close?.();
+      // 关闭流程依赖凭据和配置，资源释放完成前测试目录必须仍然可读。
+      await access(f.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE);
+    });
     const React = await import("react");
     const { createTestRenderer } = await import("@mbears/opentui-core/testing");
     const { createRoot } = await import("@mbears/opentui-react");

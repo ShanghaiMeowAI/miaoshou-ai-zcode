@@ -1,3 +1,4 @@
+import { missingComponents } from "../../../tests/optional-components.mjs";
 import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -35,8 +36,10 @@ const iab: BrowserInfo = {
   },
 };
 
+const itWithBrowser = it.skipIf(!!missingComponents("browser-use-plugin"));
+
 describe("browser capability manifest", () => {
-  it("web GUI tester stays agnostic to the browser automation tooling available in the session", () => {
+  itWithBrowser("web GUI tester stays agnostic to the browser automation tooling available in the session", () => {
     const skill = readFileSync(testerSkillPath, "utf8");
 
     expect(skill).toContain("whatever browser automation tooling the session actually provides");
@@ -53,7 +56,7 @@ describe("browser capability manifest", () => {
     expect(skill).toContain("Browser screenshot saved to: <absolute path>");
   });
 
-  it("keeps included examples executable without cross-cell Browser bindings", async () => {
+  itWithBrowser("keeps included examples executable without cross-cell Browser bindings", async () => {
     const overview = readFileSync(overviewPath, "utf8");
     const workflow = readFileSync(workflowPath, "utf8");
     const firstWorkflowCell = /```js\r?\n([\s\S]*?)\r?\n```/u.exec(workflow)?.[1];
@@ -94,7 +97,7 @@ describe("browser capability manifest", () => {
     }
   });
 
-  it("browser skill keeps BrowserControl continuity while rebuilding JavaScript bindings", () => {
+  itWithBrowser("browser skill keeps BrowserControl continuity while rebuilding JavaScript bindings", () => {
     const skill = readFileSync(skillPath, "utf8");
 
     expect(skill).toContain("mcp__node_repl__js");
@@ -104,7 +107,7 @@ describe("browser capability manifest", () => {
     expect(skill).not.toContain("context_handle");
   });
 
-  it("preserves pre-upgrade Browser Use guidance outside the fresh-kernel substitutions", () => {
+  itWithBrowser("preserves pre-upgrade Browser Use guidance outside the fresh-kernel substitutions", () => {
     const skill = readFileSync(skillPath, "utf8");
     const bootstrapSource = /## Bootstrap[\s\S]*?```js\r?\n([\s\S]*?)\r?\n```/u.exec(skill)?.[1];
 
@@ -127,7 +130,7 @@ describe("browser capability manifest", () => {
     expect(bootstrapSource).not.toContain("agent.browsers.getForUrl(");
   });
 
-  it("executes the browser skill bootstrap with the host-provided plugin root", async () => {
+  itWithBrowser("executes the browser skill bootstrap with the host-provided plugin root", async () => {
     const skill = readFileSync(skillPath, "utf8");
     const bootstrapSource = /## Bootstrap[\s\S]*?```js\r?\n([\s\S]*?)\r?\n```/u.exec(skill)?.[1];
     expect(bootstrapSource).toBeTruthy();
@@ -167,7 +170,7 @@ describe("browser capability manifest", () => {
     }
   });
 
-  it("exposes the Playwright wait member in runtime policy and effective documentation", () => {
+  itWithBrowser("exposes the Playwright wait member in runtime policy and effective documentation", () => {
     const manifest = loadBrowserApiManifest(docsRoot);
     const policy = new BrowserApiPolicy(manifest, iab);
     const runtime = createBrowserApiProxy({ waitForTimeout: () => "ok" }, "PlaywrightAPI", policy);
@@ -201,7 +204,7 @@ describe("browser capability manifest", () => {
     expect(documentation).not.toContain("downloadMedia(options: DomDownloadMediaOptions");
   });
 
-  it("browser skill keeps snapshot-first discovery while allowing evaluate page scripts", () => {
+  itWithBrowser("browser skill keeps snapshot-first discovery while allowing evaluate page scripts", () => {
     const skill = readFileSync(skillPath, "utf8");
 
     expect(skill).toContain(
@@ -213,7 +216,7 @@ describe("browser capability manifest", () => {
     expect(skill).not.toContain("Possible side-effect in debug-evaluate");
   });
 
-  it("requires an explicit DOMContentLoaded wait after every new-URL goto", () => {
+  itWithBrowser("requires an explicit DOMContentLoaded wait after every new-URL goto", () => {
     const skill = readFileSync(skillPath, "utf8");
     const overview = readFileSync(overviewPath, "utf8");
     const workflow = readFileSync(workflowPath, "utf8");
@@ -251,7 +254,7 @@ describe("browser capability manifest", () => {
     }
   });
 
-  it("browser guidance observes both tab registries in one cell before deciding a popup action effect", () => {
+  itWithBrowser("browser guidance observes both tab registries in one cell before deciding a popup action effect", () => {
     const skill = readFileSync(skillPath, "utf8");
     const manifest = loadBrowserApiManifest(docsRoot);
     const documentation = loadBrowserDocumentation(docsRoot, undefined, iab);
@@ -314,7 +317,7 @@ describe("browser capability manifest", () => {
     }
   });
 
-  it("IAB effective docs include capability-gated tab lifecycle and recovery guidance", () => {
+  itWithBrowser("IAB effective docs include capability-gated tab lifecycle and recovery guidance", () => {
     const documentation = loadBrowserDocumentation(docsRoot, undefined, iab);
 
     expect(documentation).toContain("# User Tab Claiming");
@@ -472,7 +475,7 @@ describe("browser capability manifest", () => {
     }
   });
 
-  it("manifest 枚举 common Playwright 全对象图", () => {
+  itWithBrowser("manifest 枚举 common Playwright 全对象图", () => {
     const manifest = loadBrowserApiManifest(docsRoot);
     expect(manifest.version).toBe(11);
     expect(manifest.objects.PlaywrightAPI.members).toHaveLength(16);

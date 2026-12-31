@@ -1,3 +1,4 @@
+import { missingComponents } from "../../../tests/optional-components.mjs";
 import { expect, it } from "vitest";
 import type { RuntimeMessageEntry } from "../src/agent/message-history.js";
 import { createToolRegistry } from "../src/tool/registry.js";
@@ -6,9 +7,13 @@ import { deferredToolCallEntry } from "../src/tool/handlers/deferred-tool-call.j
 import { buildToolSearchAnnouncement } from "../src/tool/search/exposure.js";
 import { wrapSystemReminderForSource } from "../src/system-reminder/source.js";
 import { createTestRuntimeModel } from "./test-runtime-model.js";
-import { deriveTrajectoriesFromModelIoEntries } from "../../../tools/prompt-trajectory/src/model-io.js";
+const missingTrajectory = !!missingComponents("../tools/prompt-trajectory");
+const trajectoryModule = new URL("../../../tools/prompt-trajectory/src/model-io.ts", import.meta.url).href;
+const { deriveTrajectoriesFromModelIoEntries } = missingTrajectory
+  ? {}
+  : await import(/* @vite-ignore */ trajectoryModule);
 
-it.each(["native", "local"] as const)(
+it.skipIf(missingTrajectory).each(["native", "local"] as const)(
   "ignores current %s catalog announcements without changing the exported history",
   (mode) => {
     const registry = createToolRegistry();

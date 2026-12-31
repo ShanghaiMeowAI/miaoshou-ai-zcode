@@ -155,7 +155,7 @@ type ActorPlan =
   // 拒绝接续它的在飞 ask，见 workflow-driver-quiescence.ts）。本种类才是正常形状。
   | { kind: "hang-until-cancelled" }
   // 模型请求以 adapter 错误 reject（模型侧错误收容用例）。
-  | { kind: "throw"; error: unknown };
+  | { kind: "throw"; error: unknown; after?: Promise<void> };
 
 /** 一次 generateText 请求的观察面：模型这一轮看见的消息与被提供的工具。 */
 interface ModelRequestLog {
@@ -193,7 +193,10 @@ function scriptedModelAdapter(
           else signal.addEventListener("abort", fail, { once: true });
         });
       }
-      if (planned.kind === "throw") throw planned.error;
+      if (planned.kind === "throw") {
+        if (planned.after) await planned.after;
+        throw planned.error;
+      }
       const usage = { inputTokens: 12, outputTokens: 8, totalTokens: 20 };
       if (planned.kind === "submit") {
         return {
@@ -8106,11 +8109,14 @@ describe("dynamic workflow run service — 模型侧错误的收容（apps/zcode
     });
 
   it("一个子代理撞上确定性模型错误 → run stopped(provider)，兄弟在飞 ask 被 abort，可恢复", async () => {
+    // 两个 ask 已发出不代表宿主已准入。让两个模型请求都进入 adapter 后再释放失败。
+    const failure = Promise.withResolvers<void>();
     const harness = makeHarness({
       actorScripts: {
         "actor#1@1": [
           {
             kind: "throw",
+            after: failure.promise,
             error: adapterError(
               {
                 reason: "auth_failed",
@@ -8132,6 +8138,15 @@ describe("dynamic workflow run service — 模型侧错误的收容（apps/zcode
       scriptText: PARALLEL_SCRIPT,
       trace: traceFor("provider-stop"),
     });
+    try {
+      await vi.waitFor(() => {
+        for (const actor of ["actor#1@1", "actor#2@1"]) {
+          expect(harness.actorModelRequests[actor]?.requests).toHaveLength(1);
+        }
+      });
+    } finally {
+      failure.resolve();
+    }
     await settle(harness, runId);
 
     const record = harness.journal.getRun(runId);
@@ -8152,6 +8167,7 @@ describe("dynamic workflow run service — 模型侧错误的收容（apps/zcode
       (event) => event.runId === runId && event.eventType === "node-settled",
     );
     expect(settledNodes.map((event) => event.payload.outcome)).toEqual(["cancelled", "cancelled"]);
+    expect(new Set(settledNodes.map((event) => JSON.stringify(event.payload.instance))).size).toBe(2);
     const nodes = harness.journal
       .listNodes(runId, { kinds: "all", withResult: true })
       .filter((node) => node.kind === "ask");
@@ -8180,6 +8196,41 @@ describe("dynamic workflow run service — 模型侧错误的收容（apps/zcode
       failureCode: "ProviderStop",
       resumable: true,
     });
+  });
+
+  it("Z04 未准入的后续 ask 不生成取消事件或日志节点", async () => {
+    const harness = makeHarness({
+      actorScripts: {
+        "actor#1@1": [{
+          kind: "throw",
+          error: adapterError({ reason: "auth_failed", providerCode: "1006", retryable: false },
+            "[1006] token expired"),
+        }],
+      },
+    });
+    const runId = await submitRun(harness, {
+      cwd: TEST_CWD,
+      parentSessionId: HARNESS_PARENT_SESSION,
+      // 第二个 ask 依赖第一个结果，停止前不可能到达宿主。
+      scriptText: [
+        "interface Answer { text: string }",
+        'const alpha = agent("alpha");',
+        'const beta = agent("beta");',
+        'const first = await alpha.ask<Answer>("first");',
+        "return (await beta.ask<Answer>(first.text)).text;",
+      ].join("\n"),
+      trace: traceFor("provider-stop-before-admission"),
+    });
+    await settle(harness, runId);
+    expect(harness.journal.getRun(runId)?.stopReason).toBe("provider");
+    const events = harness.runEvents.filter(
+      (event) => event.runId === runId && event.eventType === "node-settled",
+    );
+    expect(events.map((event) => event.payload.outcome)).toEqual(["cancelled"]);
+    expect(events[0]?.payload.instance).toMatchObject({ siteId: "ask#1" });
+    const nodes = harness.journal.listNodes(runId, { kinds: "all", withResult: true });
+    expect(nodes.filter((node) => node.kind === "ask")).toHaveLength(1);
+    expect(harness.actorModelRequests["actor#2@1"]?.requests ?? []).toEqual([]);
   });
 
   it('cancel(runId, "model")（TaskStop）→ stopped(model)；缺省 initiator 是 user', async () => {

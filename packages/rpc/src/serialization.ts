@@ -34,6 +34,10 @@ export class BufferReader implements IReader {
   constructor(private buffer: VSBuffer) {}
 
   read(bytes: number): VSBuffer {
+    // slice 会静默截短，内层长度必须在移动游标前一次验全。
+    if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > this.buffer.byteLength - this.pos) {
+      throw new RangeError("Invalid or truncated RPC field");
+    }
     const result = this.buffer.slice(this.pos, this.pos + bytes);
     this.pos += result.byteLength;
     return result;
@@ -68,6 +72,8 @@ function readIntVQL(reader: IReader): number {
   let value = 0;
   for (let n = 0; ; n += 7) {
     const next = reader.read(1).readUInt8(0);
+    // 第五字节仅余四位，继续移位会在 JS 中回绕。
+    if (n === 28 && next > 0x0f) throw new RangeError("RPC integer overflow");
     value |= (next & 0b01111111) << n;
     if (!(next & 0b10000000)) {
       return value;
@@ -202,6 +208,7 @@ export function deserialize(reader: IReader): any {
       return reader.read(readIntVQL(reader));
     case DataType.Array: {
       const length = readIntVQL(reader);
+      if (length < 0) throw new RangeError("Invalid RPC array length");
       const result: any[] = [];
       for (let i = 0; i < length; i++) {
         result.push(deserialize(reader));
@@ -212,6 +219,8 @@ export function deserialize(reader: IReader): any {
       return JSON.parse(reader.read(readIntVQL(reader)).toString(), decodeRpcJsonValue);
     case DataType.Int:
       return readIntVQL(reader);
+    default:
+      throw new RangeError("Unknown RPC type tag");
   }
 }
 
@@ -292,4 +301,15 @@ function base64ToBytes(base64: string): Uint8Array {
     bytes[index] = binary.charCodeAt(index);
   }
   return bytes;
+}
+
+// 双向通道各读一次头。头损坏时无法安全归属请求，必须在当前外帧内停止，
+// 否则任一监听器抛错都会打断同一批后续消息的分发。
+export function readChannelHeader(reader: IReader): any[] | undefined {
+  try {
+    const header = deserialize(reader);
+    return Array.isArray(header) && Number.isSafeInteger(header[0]) ? header : undefined;
+  } catch {
+    return undefined;
+  }
 }

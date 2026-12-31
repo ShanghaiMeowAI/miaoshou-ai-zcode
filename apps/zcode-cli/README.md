@@ -23,3 +23,11 @@ Useful entry points:
 - [Contributor instructions](AGENTS.md)
 
 Run `pnpm --filter @zcode/cli dev` for source development. CLI code validation follows the contributor instructions; CLI tests are separate from the root unit-test suite.
+
+### Release and test inputs
+
+The CLI reports the version in `apps/zcode-cli/package.json`. The repository scripts
+`build:sea` and `build:sea:all` forward to the CLI workspace (the latter installs first).
+SEA builds need the official plugin sources and native dependencies for each target.
+In a source checkout without optional packages, tests identify the missing package and
+report a skip. An existing package with missing or invalid assets must fail validation.

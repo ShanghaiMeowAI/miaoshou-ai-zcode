@@ -345,7 +345,12 @@ describe("NodeExecutionAdapter", () => {
     "keeps Bash descendant enumeration out of generic argv cancellation",
     async () => {
       const outputRootDir = await mkdtemp(join(tmpdir(), "zcode-exec-generic-group-stop-"));
-      const adapter = new NodeExecutionAdapter({ outputRootDir });
+      // 默认首次进度上报和下方 PID 轮询上限都是 2 秒，可能在拿到子进程号前结束轮询。
+      const adapter = new NodeExecutionAdapter({
+        outputRootDir,
+        progressIntervalMs: 10,
+        progressThresholdMs: 0,
+      });
       let workerPid = Number.NaN;
       const workerScript = "setInterval(() => {}, 10_000);";
       const launcherScript = [

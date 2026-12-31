@@ -1,3 +1,4 @@
+import { missingComponents } from "../../../tests/optional-components.mjs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -83,7 +84,7 @@ describe("inspectZCodeSkill", () => {
     }
   });
 
-  it("discovers bundled content skills through default-enabled official plugins", async () => {
+  it.skipIf(!!missingComponents("browser-use-plugin", "documents-plugin", "pdf-plugin", "presentations-plugin", "spreadsheets-plugin"))("discovers bundled content skills through default-enabled official plugins", async () => {
     const dir = await mkdtemp(join(tmpdir(), "zcode-bootstrap-document-skills-"));
 
     try {

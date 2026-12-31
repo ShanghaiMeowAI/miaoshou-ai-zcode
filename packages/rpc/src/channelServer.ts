@@ -1,6 +1,6 @@
 import { VSBuffer } from "./buffer.js";
 import { type IDisposable, CancellationTokenSource, toDisposable } from "./foundation.js";
-import { BufferReader, BufferWriter, deserialize, serialize } from "./serialization.js";
+import { BufferReader, BufferWriter, deserialize, readChannelHeader, serialize } from "./serialization.js";
 import type { IMessagePassingProtocol } from "./protocol.js";
 import {
   type IChannelServer,
@@ -10,13 +10,20 @@ import {
   ResponseType,
 } from "./channels.shared.js";
 
+type ChannelRequest<T extends RequestType.Promise | RequestType.EventListen> = {
+  type: T;
+  id: number;
+  channelName: string;
+  name: string;
+  arg: unknown;
+};
+
+type PendingRequest = ChannelRequest<RequestType.Promise> | ChannelRequest<RequestType.EventListen>;
+
 export class ChannelServer<TContext = string> implements IChannelServer<TContext>, IDisposable {
   private channels = new Map<string, IServerChannel<TContext>>();
   private activeRequests = new Map<number, IDisposable>();
-  private pendingRequests = new Map<
-    string,
-    { request: any; timer: ReturnType<typeof setTimeout> }[]
-  >();
+  private pendingRequests = new Map<string, Map<number, PendingRequest>>();
   private protocolListener: IDisposable | null;
 
   constructor(
@@ -70,28 +77,33 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
     // 修复原因：同一 protocol 上还有反向 ChannelClient，对方发来的响应也会到这里；原来先解码消息体
     // 再判断类型，每条响应都被完整解码两次。修法：先读消息头，只解码属于本端的请求体。
     const reader = new BufferReader(message);
-    const header = deserialize(reader);
+    const header = readChannelHeader(reader);
+    if (!header) return;
     const type = header[0] as RequestType;
+    if (!Number.isSafeInteger(header[1]) || header[1] < 0) return;
 
+    if (type === RequestType.Promise || type === RequestType.EventListen) {
+      // 只捕获解码失败。请求号已知时沿原通道报告错误，禁止派发截断参数。
+      let arg: unknown;
+      try {
+        if (header.length !== 4 || typeof header[2] !== "string" || typeof header[3] !== "string") {
+          throw new RangeError("Invalid RPC request header");
+        }
+        arg = deserialize(reader);
+      } catch {
+        this.sendResponse({
+          type: type === RequestType.Promise ? ResponseType.PromiseError : ResponseType.EventError,
+          id: header[1],
+          data: { name: "ProtocolError", message: "Invalid RPC request body", stack: undefined },
+        });
+        return;
+      }
+      const request = { id: header[1], channelName: header[2], name: header[3], arg };
+      if (type === RequestType.Promise) this.onPromise({ type, ...request });
+      else this.onEventListen({ type, ...request });
+      return;
+    }
     switch (type) {
-      case RequestType.Promise:
-        this.onPromise({
-          type,
-          id: header[1],
-          channelName: header[2],
-          name: header[3],
-          arg: deserialize(reader),
-        });
-        return;
-      case RequestType.EventListen:
-        this.onEventListen({
-          type,
-          id: header[1],
-          channelName: header[2],
-          name: header[3],
-          arg: deserialize(reader),
-        });
-        return;
       case RequestType.PromiseCancel:
       case RequestType.EventDispose:
         this.disposeActiveRequest(header[1]);
@@ -99,13 +111,7 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
     }
   }
 
-  private onPromise(request: {
-    type: RequestType.Promise;
-    id: number;
-    channelName: string;
-    name: string;
-    arg: any;
-  }): void {
+  private onPromise(request: ChannelRequest<RequestType.Promise>): void {
     const channel = this.channels.get(request.channelName);
     if (!channel) {
       this.collectPendingRequest(request);
@@ -198,33 +204,39 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
       });
   }
 
-  private onEventListen(request: {
-    type: RequestType.EventListen;
-    id: number;
-    channelName: string;
-    name: string;
-    arg: any;
-  }): void {
+  private onEventListen(request: ChannelRequest<RequestType.EventListen>): void {
     const channel = this.channels.get(request.channelName);
     if (!channel) {
       this.collectPendingRequest(request);
       return;
     }
 
+    // 注册时可能同步发出首帧并收到取消，先占位，避免返回后重新挂上已取消的监听。
+    let listener: IDisposable | undefined;
+    let cancelled = false;
+    const subscription = toDisposable(() => {
+      cancelled = true;
+      listener?.dispose();
+    });
+    this.activeRequests.set(request.id, subscription);
     try {
-      const disposable = channel.listen(
+      listener = channel.listen(
         this.ctx,
         request.name,
         request.arg,
       )((data) => {
+        if (cancelled) return;
         this.sendResponse({
           id: request.id,
           data,
           type: ResponseType.EventFire,
         });
       });
-      this.activeRequests.set(request.id, disposable);
+      if (cancelled) listener.dispose();
     } catch (error) {
+      if (cancelled) return;
+      subscription.dispose();
+      this.activeRequests.delete(request.id);
       // 已结束的终端等资源会拒绝迟到订阅；该拒绝属于本次请求，不能逃逸并退出整个 Host。
       // 独立失败帧不会被旧客户端当作业务事件，也不会建立无法释放的活动订阅。
       this.sendResponse({
@@ -248,9 +260,10 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
     this.activeRequests.delete(id);
   }
 
-  private collectPendingRequest(request: any): void {
-    const pendingRequests = this.pendingRequests.get(request.channelName) ?? [];
-    if (pendingRequests.length === 0) {
+  private collectPendingRequest(request: PendingRequest): void {
+    const pendingRequests =
+      this.pendingRequests.get(request.channelName) ?? new Map<number, PendingRequest>();
+    if (pendingRequests.size === 0) {
       this.pendingRequests.set(request.channelName, pendingRequests);
     }
 
@@ -260,6 +273,8 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
         return;
       }
 
+      // 超时已结算，先按请求号出队并清理活动记录，避免晚注册时重复执行。
+      this.disposeActiveRequest(request.id);
       this.sendResponse({
         id: request.id,
         data: {
@@ -271,7 +286,16 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
       });
     }, this.timeoutDelay);
 
-    pendingRequests.push({ request, timer });
+    // 频道注册前也可能收到 101/103。用同一请求号管理排队和活动阶段的取消。
+    pendingRequests.set(request.id, request);
+    this.activeRequests.set(
+      request.id,
+      toDisposable(() => {
+        clearTimeout(timer);
+        pendingRequests.delete(request.id);
+        if (!pendingRequests.size) this.pendingRequests.delete(request.channelName);
+      }),
+    );
   }
 
   private flushPendingRequests(channelName: string): void {
@@ -280,8 +304,9 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
       return;
     }
 
-    for (const { request, timer } of requests) {
-      clearTimeout(timer);
+    // 逐项出队，保留同步回调取消后续请求的机会。Map 迭代会跳过已删除的项。
+    for (const request of requests.values()) {
+      this.disposeActiveRequest(request.id);
       switch (request.type) {
         case RequestType.Promise:
           this.onPromise(request);
@@ -291,7 +316,6 @@ export class ChannelServer<TContext = string> implements IChannelServer<TContext
           break;
       }
     }
-    this.pendingRequests.delete(channelName);
   }
 
   dispose(): void {

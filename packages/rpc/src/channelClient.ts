@@ -1,6 +1,6 @@
 import { VSBuffer } from "./buffer.js";
 import { CancellationToken, Event, Emitter, type IDisposable } from "./foundation.js";
-import { BufferReader, BufferWriter, deserialize, serialize } from "./serialization.js";
+import { BufferReader, BufferWriter, deserialize, readChannelHeader, serialize } from "./serialization.js";
 import type { IMessagePassingProtocol } from "./protocol.js";
 import {
   type IChannel,
@@ -149,10 +149,16 @@ export class ChannelClient implements IChannelClient, IDisposable {
   }
 
   private requestEvent(channelName: string, name: string, arg?: any): Event<any> {
-    const id = this.lastRequestId++;
+    // 同一 Event 可在退订后复用。每轮监听单独分配请求号，避免迟到帧进入新订阅。
+    let activeId: number | undefined;
     const emitter = new Emitter<any>({
       onWillAddFirstListener: () => {
+        if (this.isDisposed) return;
+        const id = this.lastRequestId++;
+        activeId = id;
         const doRequest = () => {
+          if (this.isDisposed || activeId !== id) return;
+          this.handlers.set(id, handleEvent);
           this.activeRequests.add(emitter);
           this.sendRequest(RequestType.EventListen, id, channelName, name, arg);
         };
@@ -164,18 +170,22 @@ export class ChannelClient implements IChannelClient, IDisposable {
         }
       },
       onDidRemoveLastListener: () => {
+        const id = activeId;
+        activeId = undefined;
+        // 尚未发出或已因协议错误终结的订阅，无需再次发送取消。
+        if (id === undefined || !this.handlers.delete(id)) return;
         this.activeRequests.delete(emitter);
         this.sendCancelOrDispose(RequestType.EventDispose, id);
-        this.handlers.delete(id);
       },
     });
 
-    this.handlers.set(id, (response) => {
+    const handleEvent: IHandler = (response) => {
       if (response.type === ResponseType.EventFire) {
         emitter.fire(response.data);
       } else if (response.type === ResponseType.EventError) {
         // 订阅失败必须结束其监听器，不能把错误对象写入终端等正常事件流，也不能继续保留旧请求。
-        this.handlers.delete(id);
+        activeId = undefined;
+        this.handlers.delete(response.id);
         this.activeRequests.delete(emitter);
         emitter.dispose();
         const error = new Error(response.data.message);
@@ -183,7 +193,7 @@ export class ChannelClient implements IChannelClient, IDisposable {
         if (response.data.stack) error.stack = response.data.stack.join("\n");
         console.error(`RPC event subscription failed: ${channelName}.${name}`, error);
       }
-    });
+    };
 
     return emitter.event;
   }
@@ -224,7 +234,8 @@ export class ChannelClient implements IChannelClient, IDisposable {
     // 请求也会到这里。原来先解码消息体再判断类型，每条请求都被完整解码两次，大请求（例如数据同步的
     // 归档）白白多花一倍 CPU。修法：先读消息头，只解码属于本端的响应体。
     const reader = new BufferReader(message);
-    const header = deserialize(reader);
+    const header = readChannelHeader(reader);
+    if (!header) return;
     const type = header[0] as ResponseType;
 
     switch (type) {
@@ -235,13 +246,38 @@ export class ChannelClient implements IChannelClient, IDisposable {
       case ResponseType.PromiseError:
       case ResponseType.EventFire:
       case ResponseType.EventError:
-      case ResponseType.PromiseErrorObj:
-        this.onResponse({
-          type,
-          id: header[1],
-          data: deserialize(reader),
-        } as IRawResponse);
+      case ResponseType.PromiseErrorObj: {
+        const id = header[1];
+        if (!this.handlers.has(id)) return;
+        const promise = this.pendingRejections.has(id);
+        let data: unknown;
+        try {
+          const event = type === ResponseType.EventFire || type === ResponseType.EventError;
+          if (header.length !== 2 || event === promise) throw new RangeError();
+          const body = deserialize(reader);
+          if (type === ResponseType.PromiseError || type === ResponseType.EventError) {
+            if (
+              typeof body?.message !== "string" ||
+              typeof body.name !== "string" ||
+              (body.stack !== undefined &&
+                (!Array.isArray(body.stack) || !body.stack.every((line: unknown) => typeof line === "string")))
+            ) throw new RangeError();
+          }
+          data = body;
+        } catch {
+          // 仅结算本响应，复用正常错误路径清除等待者或订阅。业务回调异常不属于解码错误。
+          this.onResponse({
+            type: promise ? ResponseType.PromiseError : ResponseType.EventError,
+            id,
+            data: { name: "ProtocolError", message: "Invalid RPC response", stack: undefined },
+          });
+          // 本地解码失败时对端仍在发事件。先移除处理器，再取消，避免同步回送迟到帧。
+          if (!promise) this.sendCancelOrDispose(RequestType.EventDispose, id);
+          return;
+        }
+        this.onResponse({ type, id, data } as IRawResponse);
         return;
+      }
     }
   }
 

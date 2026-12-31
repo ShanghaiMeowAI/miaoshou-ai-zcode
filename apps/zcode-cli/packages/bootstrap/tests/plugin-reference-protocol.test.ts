@@ -1,3 +1,4 @@
+import { missingComponents } from "../../../tests/optional-components.mjs";
 // plugins/referenceCatalog 协议契约回归（docs/plugin-reference-mention.md §5）：
 // session authority（冻结 catalog 直读 session record 的 App）、workspace authority
 // （resolveZCodePlugins 实时投影）、session 不存在时 fail closed（不回退 workspace）。
@@ -139,7 +140,7 @@ describe("plugins/referenceCatalog protocol", () => {
     ).rejects.toThrow(/Session is not active/);
   });
 
-  it("serves the live workspace catalog when no sessionId is provided (draft picker)", async () => {
+  it.skipIf(!!missingComponents("zcode-guide-plugin"))("serves the live workspace catalog when no sessionId is provided (draft picker)", async () => {
     const root = await mkdtemp(join(tmpdir(), "zcode-plugin-reference-workspace-"));
     const previousStorageDir = process.env.ZCODE_STORAGE_DIR;
     process.env.ZCODE_STORAGE_DIR = join(root, "cli");

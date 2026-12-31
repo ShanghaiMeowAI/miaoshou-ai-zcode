@@ -1,8 +1,13 @@
-import { delimiter, dirname } from "node:path";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { UnauthorizedError } from "@modelcontextprotocol/client";
 import { ZCODE_TOOL_ENV_PASSTHROUGH_ENV_KEY } from "@zcode/shared";
-import type { SharedZCodeCredentialStore } from "../src/auth/shared-credentials.js";
+import {
+  resolveSharedZCodeCredentialsPath,
+  type SharedZCodeCredentialStore,
+} from "../src/auth/shared-credentials.js";
 
 const {
   capturedClientInfo,
@@ -175,6 +180,17 @@ async function observePromiseWithin<T>(
 }
 
 describe("createMcpAdapter", () => {
+  beforeEach(async ({ onTestFinished }) => {
+    // 授权锁依赖已存在的父目录。每个用例独立创建，避免读取本机状态或复用其他用例的锁。
+    const baseDir = await mkdtemp(join(tmpdir(), "mcp-adapter-"));
+    onTestFinished(async () => {
+      vi.unstubAllEnvs();
+      await rm(baseDir, { recursive: true, force: true });
+    });
+    vi.stubEnv("ZCODE_DATA_BASE_DIR", baseDir);
+    await mkdir(dirname(resolveSharedZCodeCredentialsPath()), { recursive: true });
+  });
+
   beforeEach(() => {
     capturedClientInfo.length = 0;
     capturedHttpOptions.length = 0;

@@ -1,3 +1,4 @@
+import { missingComponents } from "../../../tests/optional-components.mjs";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -182,7 +183,7 @@ describe("DB109：配置可失效，回滚和再升级的内容读取不可报�
     expect(db.prepare("SELECT * FROM schema_migration ORDER BY id").all()).toEqual(ledger);
   });
 
-  it("真实 restore CLI 导入后可被旧 Reader 打开，再升级不重迁也能读取正文", async () => {
+  it.skipIf(!!missingComponents("restore-legacy-sessions-plugin"))("真实 restore CLI 导入后可被旧 Reader 打开，再升级不重迁也能读取正文", async () => {
     store = await createSqliteSessionStore({ dbPath: path });
     const ledger = db.prepare("SELECT * FROM schema_migration ORDER BY id").all();
     store.close();

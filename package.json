@@ -13,6 +13,8 @@
     "audit:conversation-session-complete": "node scripts/audit-conversation-session-case-coverage.mjs --check --require-complete",
     "verify:pre-push": "node scripts/check-push-worktree.mjs && pnpm run lint && pnpm run docs:stale-phrases:check && pnpm run db:schema:check && pnpm run test:architecture && pnpm run architecture:check -- --changed && pnpm run test:engineering:affected --scope push",
     "build": "pnpm -r build",
+    "build:sea": "pnpm --dir apps/zcode-cli build:sea",
+    "build:sea:all": "pnpm install && pnpm --dir apps/zcode-cli build:sea",
     "clean": "node scripts/clean.mjs",
     "typecheck": "tsc -p packages/miaoshou-bridge --noEmit && tsc -b packages/shared/tsconfig.testing.json packages/rpc packages/provider packages/provider-node packages/shared packages/services packages/client packages/server packages/zcode-cua",
     "fmt": "oxfmt",

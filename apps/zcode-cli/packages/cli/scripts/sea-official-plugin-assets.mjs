@@ -229,7 +229,11 @@ export const officialSeaPlugins = [
   // superpowers 已从内置插件下线，改走 UI 推荐区按需安装；这里不再打入 SEA 资源清单。
 ];
 
-export const collectSeaOfficialPluginAssets = async ({
+// 正式打包始终使用完整清单，单个组件可以独立走相同的文件校验和收集逻辑。
+export const collectSeaOfficialPluginAssets = (options) =>
+  collectSeaPluginAssets(officialSeaPlugins, options);
+
+export const collectSeaPluginAssets = async (definitions, {
   requireRuntime = false,
   root,
   stagingDirectory,
@@ -243,7 +247,7 @@ export const collectSeaOfficialPluginAssets = async ({
     recursive: true,
   });
 
-  for (const plugin of officialSeaPlugins) {
+  for (const plugin of definitions) {
     const pluginRoot = resolve(root, plugin.rootPath);
     assertPluginRoot(pluginRoot, plugin);
     assertPluginRequiredSeedAssets(pluginRoot, plugin);

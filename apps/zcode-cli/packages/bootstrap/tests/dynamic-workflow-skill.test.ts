@@ -1,3 +1,4 @@
+import { missingComponents } from "../../../tests/optional-components.mjs";
 // ============================================================
 // bundled-skills: builtin /workflow command + dynamic-workflows skill tripwire
 // ============================================================
@@ -599,7 +600,7 @@ describe("gray release gate names stay pinned to the real bundled assets", () =>
       });
     });
 
-    it("灰度关闭时 dynamic-workflows 消失，插件技能仍在", async () => {
+    it.skipIf(!!missingComponents("zcode-guide-plugin"))("灰度关闭时 dynamic-workflows 消失，插件技能仍在", async () => {
       const skills = await discoveredSkills(
         collectDynamicWorkflowDisabledSkillPaths(bundledRoots()),
       );

@@ -1,6 +1,10 @@
+import { missingComponents } from "../../../tests/optional-components.mjs";
 import { describe, expect, it, vi } from "vitest";
 vi.mock("electron", () => ({ webContents: { getAllWebContents: () => [] } }));
-import { BrowserGuestManager } from "../../../../../packages/desktop/src/main/browserView/browserGuestManager.js";
+const missingDesktop = !!missingComponents("../../../packages/desktop");
+const managerModule = new URL("../../../../../packages/desktop/src/main/browserView/browserGuestManager.ts", import.meta.url).href;
+const bridgeModule = new URL("../../../../../packages/desktop/src/host/browserControlMainBridge.ts", import.meta.url).href;
+const { BrowserGuestManager } = missingDesktop ? {} : await import(/* @vite-ignore */ managerModule);
 
 function setup() {
   const manager = new BrowserGuestManager();
@@ -20,7 +24,7 @@ function setup() {
   return { manager, context, exec };
 }
 
-describe("Main browser scope owner", () => {
+describe.skipIf(missingDesktop)("Main browser scope owner", () => {
   it("资源身份按窗口稳定，Host 重建无需更换", () => {
     const s = setup();
     expect(s.manager.getBackendIdentity(1)).toEqual(s.manager.getBackendIdentity(1));
@@ -119,9 +123,9 @@ describe("Main browser scope owner", () => {
   });
 });
 
-it("Host 桥重建后仍向同一 Main owner 释放旧作用域", async () => {
+it.skipIf(missingDesktop)("Host 桥重建后仍向同一 Main owner 释放旧作用域", async () => {
   const { createBrowserControlMainBridge } =
-    await import("../../../../../packages/desktop/src/host/browserControlMainBridge.js");
+    await import(/* @vite-ignore */ bridgeModule);
   const manager = new BrowserGuestManager();
   function bridge() {
     const instance = createBrowserControlMainBridge({
@@ -156,7 +160,7 @@ it("Host 桥重建后仍向同一 Main owner 释放旧作用域", async () => {
   manager.disposeAll();
 });
 
-it.each(["desktop-continuous", "web-remote-replayable"] as const)(
+it.skipIf(missingDesktop).each(["desktop-continuous", "web-remote-replayable"] as const)(
   "ambient 只读视图可见当前会话的 scoped 页面，执行隔离不放宽：%s",
   async (clientMode) => {
     const s = setup();
