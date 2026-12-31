@@ -3117,6 +3117,7 @@ describe("文件摘要 query", () => {
 });
 
 describe("projection 16MiB fault 与恢复", () => {
+  // 实时投影和冷恢复都要序列化接近 16 MiB 的快照，CI 上合计会超过 Vitest 默认的 5 秒。
   it("oversize model event 原子拒绝并只终止一次，TurnError 与 cold hydrate 均保持可传输", async () => {
     const host = makeHost();
     const gateway = makeGateway(host);
@@ -3205,7 +3206,7 @@ describe("projection 16MiB fault 与恢复", () => {
     expect(coldHost.errors.some((entry) => entry.scope === "v4.hydrate.payloadTooLarge")).toBe(
       true,
     );
-  });
+  }, 15_000);
 
   it("oversize tool input 不进入 projection，并以同一 protocol fault 终止 turn", async () => {
     const host = makeHost();
